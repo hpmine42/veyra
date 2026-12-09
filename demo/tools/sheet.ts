@@ -1,12 +1,15 @@
 // Builds the demo contact sheet: nine frames of demo/showcase.vy side by side.
 import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createCanvas } from "@napi-rs/canvas";
 import { compile } from "../../packages/compiler/src/index.ts";
 import { makeLoader } from "../../packages/compiler/src/node-io.ts";
 import { renderFrame } from "../../packages/runtime/src/index.ts";
 import { loadAssets } from "../../packages/runtime/src/assets.ts";
 
-const ROOT = "/home/user/veyra";
+// Same rule as the tests: derive the repository root from this file's location.
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const src = readFileSync(`${ROOT}/demo/showcase.vy`, "utf8");
 const res = compile(src, `${ROOT}/demo/showcase.vy`, makeLoader(ROOT));
 if (!res.ir) {

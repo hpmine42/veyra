@@ -5,6 +5,8 @@
 // would not notice that nothing is ever drawn.
 
 import { readFileSync, existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { compile } from "../packages/compiler/src/index.ts";
 import { makeLoader } from "../packages/compiler/src/node-io.ts";
@@ -23,7 +25,10 @@ export interface RenderTest {
   run: () => void | Promise<void>;
 }
 
-const ROOT = "/home/user/veyra";
+// Resolved from this file, never hardcoded: CI checks the repository out at a
+// different path, and a fixed path made every render test fail with ENOENT while
+// passing locally.
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 function build(rel: string): any {
   const path = `${ROOT}/${rel}`;
