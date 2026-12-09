@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Veyra — describe a video, get frames</title>
+  <meta name="description" content="Write Veyra, render frames. A deterministic video language with a live preview, entirely in your browser.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230b1120'/><path d='M8 9l8 15 8-15' stroke='%23ffb703' stroke-width='3.2' fill='none' stroke-linejoin='round' stroke-linecap='round'/></svg>">
+</head>
+<body>
+  <div class="app">
+    <header class="bar">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M7 8l9 17 9-17" fill="none" stroke="currentColor" stroke-width="3.4"
+                stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        <span>Veyra</span>
+      </div>
+
+      <div class="bar-mid">
+        <span id="status" class="status" role="status" aria-live="polite">ready</span>
+      </div>
+
+      <div class="bar-right">
+        <button id="samples" class="ghost" type="button" aria-haspopup="listbox" aria-expanded="false">
+          Samples
+        </button>
+        <button id="copy-ir" class="ghost" type="button" title="Copy the compiled vyir/1 JSON">Copy IR</button>
+        <div class="export">
+          <button id="export-toggle" class="primary" type="button" aria-haspopup="menu" aria-expanded="false">
+            Export <span class="caret" aria-hidden="true">▾</span>
+          </button>
+          <div id="export-menu" class="export-menu" role="menu" hidden>
+            <button type="button" role="menuitem" data-export="frame">
+              <span>PNG frame</span><small>the frame on screen</small>
+            </button>
+            <button type="button" role="menuitem" data-export="frames">
+              <span>PNG sequence</span><small>every frame, as a zip-free folder</small>
+            </button>
+            <button type="button" role="menuitem" data-export="video">
+              <span>Video</span><small id="video-format">records in real time</small>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- editor -->
+      <section class="pane editor-pane" aria-label="Veyra source">
+        <div class="pane-head">
+          <span class="file">playground.vy</span>
+          <span id="cursor" class="muted mono">1:1</span>
+        </div>
+        <div id="editor" class="editor-host"></div>
+      </section>
+
+      <!-- preview -->
+      <section class="pane preview-pane" aria-label="Preview">
+        <div class="pane-head">
+          <span class="file">preview</span>
+          <span id="meta" class="muted mono">—</span>
+        </div>
+
+        <div class="stage">
+          <canvas id="frame" width="1280" height="720" aria-label="Rendered frame"></canvas>
+          <div id="empty" class="empty" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2.5" y="4.5" width="19" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M10 9.5l5 2.5-5 2.5z" fill="currentColor"/>
+            </svg>
+            <p>No frame yet</p>
+            <span>Fix the errors to see a preview.</span>
+          </div>
+        </div>
+
+        <div class="transport">
+          <button id="play" class="icon" type="button" aria-label="Play">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
+          </button>
+          <button id="prev" class="icon" type="button" aria-label="Previous frame">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5.5v13L6 12z" fill="currentColor"/></svg>
+          </button>
+          <button id="next" class="icon" type="button" aria-label="Next frame">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5.5v13L18 12z" fill="currentColor"/></svg>
+          </button>
+          <input id="scrub" type="range" min="0" max="0" value="0" step="1" aria-label="Timeline position">
+          <span id="timecode" class="mono timecode">0 / 0</span>
+        </div>
+      </section>
+    </main>
+
+    <!-- diagnostics -->
+    <section id="problems" class="problems" aria-label="Diagnostics">
+      <div class="problems-head">
+        <button id="problems-toggle" class="problems-toggle" type="button" aria-expanded="true">
+          <span class="chev" aria-hidden="true">▾</span>
+          Problems
+          <span id="problems-count" class="count">0</span>
+        </button>
+        <span id="compile-time" class="muted mono"></span>
+      </div>
+      <ol id="problems-list" class="problems-list"></ol>
+    </section>
+  </div>
+
+  <!-- assets drawer, shown when the project references images -->
+  <div id="assets-bar" class="assets" hidden>
+    <span class="assets-label">Images</span>
+    <div id="assets-list" class="assets-list"></div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <div id="progress" class="progress-overlay" hidden>
+    <div class="progress-card">
+      <div class="progress-title" id="progress-title">Recording</div>
+      <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+      <div class="progress-note" id="progress-note"></div>
+      <button id="progress-cancel" class="ghost" type="button">Cancel</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,119 @@
+# Continuous integration: every push and PR must keep the toolchain honest.
+#
+# The job is split into independent steps so a failure names the gate that broke:
+# types, compiler tests, schema, CLI behaviour, or the web build.
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Toolchain
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # A separate job step so a dependency conflict is named as such instead of
+      # looking like a broken test.
+      - name: Verify the lockfile resolves cleanly
+        run: npm run verify:install
+
+      - name: Install
+        run: npm ci
+
+      # The renderer draws text through the platform font stack. A bare runner image
+      # ships no fonts at all, so text layers would paint nothing — make the
+      # requirement explicit instead of relying on the image's defaults.
+      - name: Ensure a font is installed
+        run: |
+          if ! fc-list 2>/dev/null | grep -qi .; then
+            echo "no system fonts; installing fonts-dejavu-core"
+            sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core
+          fi
+          fc-list | wc -l
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Compiler + renderer tests
+        # Keep the output in a file as well: when a runner's log endpoint is flaky, a
+        # check-run annotation is the only way to read why a test failed.
+        run: |
+          set +e
+          npm test > test-output.log 2>&1
+          status=$?
+          cat test-output.log
+          exit $status
+
+      - name: Annotate test failures
+        if: always()
+        run: |
+          if [ -f test-output.log ] && grep -q "FAIL" test-output.log; then
+            grep -A1 "FAIL" test-output.log | grep -v "^--$" | head -20 | while IFS= read -r line; do
+              echo "::error title=Test failure::$line"
+            done
+          fi
+
+      - name: Schema self-check
+        run: npm run test:schema
+
+      - name: Validate every example
+        run: npm run validate:examples
+
+      - name: Documented diagnostics still fire
+        run: npm run self-test
+
+      - name: Playground logic tests
+        run: npm run test:web
+
+      - name: Skill file matches the compiler
+        run: npm run test:docs
+
+  build:
+    name: Playground build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build static site
+        run: npm run build:web
+
+      - name: Check the bundle is self-contained
+        run: |
+          test -f dist/web/index.html || { echo "no index.html"; exit 1; }
+          # The playground must not reference absolute paths: it is served from a
+          # repository subpath on GitHub Pages.
+          if grep -o 'src="/[^"]*"' dist/web/index.html; then
+            echo "absolute asset path found; base must be relative"
+            exit 1
+          fi
+          echo "bundle size:"
+          du -sh dist/web
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playground
+          path: dist/web
+          retention-days: 7

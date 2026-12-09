@@ -7,7 +7,7 @@ representation (`vyir/1`) that a browser runtime renders. The language is design
 so that a model can write it, and a compiler can prove it wrong — before a single
 pixel is rendered.
 
-> **Status: Milestones M0 and M1 complete.** The language is fully specified and
+> **Status: toolchain (M0/M1), a browser playground, and an LLM skill file.** The language is fully specified and
 > executable as tooling (lexer, parser, semantic/type checker, IR lowerer, schema
 > validation, CLI, 73-test suite) **and it renders**: `veyra render` turns a `.vy`
 > file into real PNG frames — layers, animation, masks, transitions, effects, 3D
@@ -39,6 +39,32 @@ Veyra render — examples/example11_render.vy
   1280x720 @ 30 fps, 120 frames
   wrote out/frame_045.png
 ```
+
+### Use it in the browser
+
+```bash
+npm run dev:web      # http://localhost:4173
+npm run build:web    # static site in dist/web — deployable to GitHub Pages
+```
+
+The playground compiles and renders **entirely in your browser** (the compiler runs
+in a Web Worker, frames on a canvas). It offers a live preview with a scrubber,
+diagnostics with editor markers, image upload for `Asset.loadImage`, and export to
+PNG frame, PNG sequence, or video.
+
+Give this repository's [`SKILL.md`](SKILL.md) to a language model and it can write
+Veyra programs; paste the result into the playground and export a video.
+
+### See it move
+
+```bash
+npm run demo          # http://localhost:5173 — scrub the timeline in a browser
+npm run demo:sheet    # one contact-sheet PNG of the whole 8 s demo
+```
+
+`demo/showcase.vy` exercises every renderer feature (title, mask, transition,
+image assets, outro). The preview server rasterises each frame on demand — there
+is no video file, and a frame takes ~30 ms. See `demo/README.md`.
 
 ```console
 $ npm run validate:examples
@@ -102,6 +128,14 @@ VEYRA_ARCHITECTURE.md             how it is built; evaluates the tech stack
 VEYRA_ROADMAP.md                  phases, exit criteria, current status
 VEYRA_EXAMPLES.md                 the 10 canonical examples
 VEYRA_GLOSSARY.md                 terminology
+SKILL.md                          the document you give to an LLM
+
+web/                              browser playground (Vite + Monaco, no framework)
+web/src/compile.worker.ts         runs the real compiler in a Web Worker
+web/src/render.ts                 canvas host for the shared runtime
+web/src/video.ts                  MediaRecorder video export
+.github/workflows/ci.yml          typecheck + all test suites + build
+.github/workflows/pages.yml       publishes the playground to GitHub Pages
 
 packages/core/                    IR types (mirror of the schema)
 packages/compiler/src/lexer.ts    tokens with spans
@@ -189,6 +223,43 @@ effects: noise (deterministic), glow, colour-correct/grade, chromatic aberration
 Deliberately not implemented, and stated rather than faked: `Mask.path`/`Mask.image`,
 blur/sharpen/distortion/motion-blur, real video decoding (needs ffmpeg), and live
 remote assets. See the M1 section of `VEYRA_ROADMAP.md`.
+
+## What the renderer needs from its environment
+
+Text is drawn through the platform font stack. A container with **no fonts installed**
+renders text layers as nothing — silently, because an empty frame is still a valid
+frame. Two safeguards:
+
+- text emits a fallback chain (`Inter` → `DejaVu Sans` → `Liberation Sans` → `Helvetica`
+  → `Arial` → `sans-serif`), so any installed font paints;
+- the render tests report which fonts painted anything, so a fontless environment is
+  diagnosed as that rather than as a renderer bug.
+
+CI installs `fonts-dejavu-core` when `fc-list` is empty.
+
+## Deploying the playground
+
+The site is static, so GitHub Pages needs no server:
+
+1. Push to `main`.
+2. Settings → Pages → **Source: GitHub Actions**.
+3. `.github/workflows/pages.yml` builds `dist/web` and publishes it.
+
+`base: "./"` in `vite.config.ts` keeps every asset path relative, so the same build
+works at `https://user.github.io/repo/` without editing anything.
+
+## The skill file is tested
+
+`SKILL.md` is what a model reads to learn the language, so it is verified like code
+(`npm run test:docs`):
+
+- every complete program in it compiles, and every fragment compiles inside a scaffold;
+- every diagnostic code it documents is provoked and observed to still fire;
+- a program written *only* from the document's vocabulary is compiled and rendered as
+  an end-to-end check.
+
+This found two real bugs: an unknown bare call (`NotAColor(1)`) was only a warning, and
+a misspelled struct field (`nope: 1`) was silently dropped. Both are errors now.
 
 ## Next: Milestone M2
 

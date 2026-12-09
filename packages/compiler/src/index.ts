@@ -1,9 +1,12 @@
-// Veyra compiler entrypoint (M0): orchestrates lexing, parsing, semantic/type
-// checking, IR lowering, and JSON-Schema validation of the IR.
+// Veyra compiler entrypoint: orchestrates lexing, parsing, semantic/type checking,
+// IR lowering, and JSON-Schema validation of the IR.
+//
+// PLATFORM NOTE. This module must run in both Node and the browser (the web
+// playground compiles in a Web Worker), so it does NOT import `node:fs` at the top
+// level. Filesystem access lives in `node-io.ts`, which is only imported by the
+// CLI. Anything the browser needs to supply — module sources, the schema — enters
+// through a loader or through `setIRSchema()`.
 
-import { readFileSync, existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
 import Ajv from "ajv";
 
 import { lex } from "./lexer.ts";
@@ -12,9 +15,7 @@ import { Checker, ModuleLoader, ModuleInfo } from "./typecheck.ts";
 import { lower } from "./lower.ts";
 import type { Diagnostic, VeyraIR } from "../../core/src/types.ts";
 import type { Program } from "./ast.ts";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const SCHEMA_PATH = resolve(__dirname, "../../../VEYRA_IR_SCHEMA.json");
+import schemaDocument from "../../../VEYRA_IR_SCHEMA.json" with { type: "json" };
 
 export interface CompileResult {
   ir: VeyraIR | null;
@@ -23,37 +24,60 @@ export interface CompileResult {
   schemaErrors?: string[];
 }
 
-const moduleCache = new Map<string, ModuleInfo>();
+/**
+ * Parsed programs of `.vy` modules, keyed by `fromFile::importPath`.
+ * `compile()` uses this to pull in imported declarations; without it the compiler
+ * would have to re-read module files, which is both slow and impossible in a browser.
+ */
+const modulePrograms = new Map<string, Program>();
 
-export function makeLoader(baseDir: string): ModuleLoader {
+/** Describe the exported declarations of a program (what a module provides). */
+export function describeExports(prog: Program): ModuleInfo {
+  const names = new Set<string>();
+  const funcs = new Map<string, any>();
+  for (const d of prog.declarations) {
+    if ((d as any).exported && (d.kind === "fn" || d.kind === "composition")) {
+      names.add(d.name);
+      const params = (d as any).params?.map((p: any) => ({ name: p.name })) ?? [];
+      const ret = (d as any).retType?.kind === "named" ? (d as any).retType.name : "unknown";
+      funcs.set(d.name, { params, ret });
+    }
+  }
+  return { names, funcs };
+}
+
+/**
+ * Build a ModuleLoader from a source resolver.
+ *
+ * The resolver returns the text of an imported module, or null when it cannot be
+ * found. Node supplies a filesystem resolver (`makeNodeLoader` in node-io.ts); the
+ * browser supplies one backed by the file the user pasted or fetched.
+ */
+export function makeLoaderFromResolver(
+  resolveSource: (importPath: string, fromFile: string) => string | null,
+): ModuleLoader {
   return (importPath: string, fromFile: string): ModuleInfo | null => {
     if (!importPath.endsWith(".vy")) return null;
-    const base = fromFile ? dirname(resolve(baseDir, fromFile)) : baseDir;
-    const resolved = resolve(base, importPath);
-    if (!existsSync(resolved)) return null;
-    if (moduleCache.has(resolved)) return moduleCache.get(resolved)!;
+    const key = `${fromFile}::${importPath}`;
+    const cached = modulePrograms.get(key);
+    if (cached) return describeExports(cached);
+    const src = resolveSource(importPath, fromFile);
+    if (src === null) return null;
     try {
-      const src = readFileSync(resolved, "utf8");
-      const tokens = lex(src, resolved);
-      const parser = new Parser(tokens, resolved);
+      const tokens = lex(src, key);
+      const parser = new Parser(tokens, key);
       const prog = parser.parse();
-      const names = new Set<string>();
-      const funcs = new Map<string, any>();
-      for (const d of prog.declarations) {
-        if ((d as any).exported && (d.kind === "fn" || d.kind === "composition")) {
-          names.add(d.name);
-          const params = (d as any).params?.map((p: any) => ({ name: p.name })) ?? [];
-          const ret = (d as any).retType?.kind === "named" ? (d as any).retType.name : "unknown";
-          funcs.set(d.name, { params, ret });
-        }
-      }
-      const info: ModuleInfo = { names, funcs };
-      moduleCache.set(resolved, info);
-      return info;
+      modulePrograms.set(key, prog);
+      return describeExports(prog);
     } catch {
       return null;
     }
   };
+}
+
+/** A loader for a single-file program: imports never resolve. */
+export function makeNullLoader(): ModuleLoader {
+  return () => null;
 }
 
 export function compile(source: string, file: string, loader: ModuleLoader, schemaValidate = true): CompileResult {
@@ -105,20 +129,13 @@ function appendImportedDecls(prog: Program, loader: ModuleLoader, file: string):
   const added: any[] = [];
   for (const d of prog.declarations) {
     if (d.kind === "import" && d.from && d.from.endsWith(".vy")) {
-      const info = loader(d.from, file);
-      if (info) {
-        // re-parse the module to get its exported decls (cached parse)
-        const base = file ? dirname(resolve(".", file)) : ".";
-        const resolved = resolve(base, d.from);
-        try {
-          const src = readFileSync(resolved, "utf8");
-          const tokens = lex(src, resolved);
-          const p = new Parser(tokens, resolved);
-          const mp = p.parse();
-          for (const md of mp.declarations) {
-            if ((md as any).exported && (md.kind === "fn" || md.kind === "composition")) added.push(md);
-          }
-        } catch { /* ignore */ }
+      // Ask the loader to resolve it (parses and caches), then read the cached
+      // program. No filesystem access, so this works in a web worker too.
+      loader(d.from, file);
+      const mp = modulePrograms.get(`${file}::${d.from}`);
+      if (!mp) continue;
+      for (const md of mp.declarations) {
+        if ((md as any).exported && (md.kind === "fn" || md.kind === "composition")) added.push(md);
       }
     }
   }
@@ -126,9 +143,19 @@ function appendImportedDecls(prog: Program, loader: ModuleLoader, file: string):
   return { declarations: [...prog.declarations, ...added] };
 }
 
-// The vyir/1 schema is loaded and compiled ONCE. Compiling it per file makes Ajv
-// complain about the duplicate $id and costs a parse of the schema per source.
+// The vyir/1 schema is compiled ONCE (per schema document). Compiling it per file
+// makes Ajv complain about the duplicate $id and costs a parse per source.
 let irValidator: ReturnType<Ajv["compile"]> | null = null;
+let irSchema: unknown = schemaDocument;
+
+/**
+ * Override the IR schema. The bundled VEYRA_IR_SCHEMA.json is the default; this
+ * exists for tests and for consumers that ship the schema separately.
+ */
+export function setIRSchema(schema: unknown): void {
+  irSchema = schema;
+  irValidator = null;
+}
 
 function getIRValidator() {
   if (!irValidator) {
@@ -136,8 +163,7 @@ function getIRValidator() {
     // `created` uses format "date-time"; without ajv-formats Ajv only warns,
     // but silencing it keeps validator output clean and deterministic.
     ajv.addFormat("date-time", /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/);
-    const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8"));
-    irValidator = ajv.compile(schema);
+    irValidator = ajv.compile(irSchema as object);
   }
   return irValidator;
 }

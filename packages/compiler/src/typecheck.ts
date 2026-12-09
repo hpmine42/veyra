@@ -272,8 +272,19 @@ export class Checker {
           if (n < min || n > max) {
             this.err("ARG_COUNT", `Call expects ${min === max ? max : min + ".." + max} argument(s), got ${n}`, e.span);
           }
+        } else if (e.callee.kind === "ident") {
+          // A bare `SomeName(...)` that resolves to nothing is a typo, not a method on
+          // an unknown receiver. That used to be a warning, which let a program with an
+          // undefined constructor or function compile "successfully" and render garbage.
+          this.err(
+            "UNKNOWN_IDENT",
+            `Unknown function or type '${e.callee.name}'`,
+            e.callee.span,
+          );
         } else {
-          // unresolved; try to recover gracefully (e.g., method on unknown receiver)
+          // Methods on values we could not type (e.g. a clip whose producer failed to
+          // resolve) are genuinely ambiguous; stay a warning so one bad type does not
+          // cascade into dozens of errors.
           this.warn("CALL_UNRESOLVED", `Could not resolve call target`, e.span);
         }
         e.args.forEach((a) => this.checkExpr(a.value, file));
@@ -310,7 +321,10 @@ export class Checker {
       const required = td.required ?? [];
       const present = new Set(e.fields.map((f) => f.name));
       for (const f of e.fields) {
-        if (!(f.name in known)) this.warn("UNKNOWN_FIELD", `Type '${e.typeName}' has no field '${f.name}'`, f.span);
+        // A misspelled field is silently dropped by the lowerer, so the property the
+        // author asked for simply would not exist. That has to be an error: the
+        // program does not mean what it says.
+        if (!(f.name in known)) this.err("UNKNOWN_FIELD", `Type '${e.typeName}' has no field '${f.name}'`, f.span);
       }
       for (const r of required) {
         if (!present.has(r)) this.err("MISSING_FIELD", `Type '${e.typeName}' requires field '${r}'`, e.span);

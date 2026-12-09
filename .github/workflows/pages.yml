@@ -1,0 +1,83 @@
+# Publish the playground to GitHub Pages.
+#
+# Requires: Settings → Pages → Source = "GitHub Actions".
+# The site is fully static — the compiler and renderer both run in the browser, so
+# there is no server to deploy.
+
+name: Deploy playground
+
+on:
+  push:
+    branches: [main]
+    # Only rebuild the site when something it is built from changes.
+    paths:
+      - "web/**"
+      - "packages/**"
+      - "vite.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Never run two deploys at once, but let an in-progress one finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Ensure a font is installed
+        run: |
+          if ! fc-list 2>/dev/null | grep -qi .; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core
+          fi
+
+      # Fail the deploy on a broken toolchain rather than shipping a broken site.
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+      - name: Playground tests
+        run: npm run test:web
+
+      - name: Skill file matches the compiler
+        run: npm run test:docs
+
+      - name: Build
+        run: npm run build:web
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

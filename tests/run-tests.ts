@@ -13,7 +13,8 @@ import { fileURLToPath } from "node:url";
 
 import Ajv from "ajv";
 
-import { compile, makeLoader } from "../packages/compiler/src/index.ts";
+import { compile } from "../packages/compiler/src/index.ts";
+import { makeLoader } from "../packages/compiler/src/node-io.ts";
 import type { VeyraIR } from "../packages/core/src/types.ts";
 import { renderTests } from "./render-tests.ts";
 
@@ -31,7 +32,15 @@ async function check(name: string, fn: () => string | void | Promise<string | vo
     console.log(`  PASS  ${name}${msg ? ` — ${msg}` : ""}`);
   } catch (e: any) {
     failures.push(`${name}: ${e.message}`);
+    // Print the message on one indented line (machine-readable by CI annotations) and
+    // the first stack frames after it: a native module error has no useful message
+    // without them.
     console.log(`  FAIL  ${name}\n        ${e.message}`);
+    const frames = String(e?.stack ?? "")
+      .split("\n")
+      .slice(1, 4)
+      .filter(Boolean);
+    for (const frame of frames) console.log(`        ${frame.trim()}`);
   }
 }
 function assert(cond: unknown, msg: string) {
@@ -231,11 +240,12 @@ check("example09: imported library functions are inlined", () => {
 check("example10: export config is lowered and validated", () => {
   const res = compileFile("example10_export.vy");
   const ir = res.ir!;
-  assert(ir.export, "no export block in IR");
-  eq(ir.export.format, "mp4", "format");
-  eq(ir.export.bitrate, "8 Mbps", "bitrate");
-  eq(ir.export.rangeFrames, [0, 300], "rangeFrames");
-  eq(ir.export.quality, 85, "quality");
+  const exp = ir.export;
+  assert(!!exp, "no export block in IR");
+  eq(exp!.format, "mp4", "format");
+  eq(exp!.bitrate, "8 Mbps", "bitrate");
+  eq(exp!.rangeFrames, [0, 300], "rangeFrames");
+  eq(exp!.quality, 85, "quality");
   assert(ir.project.fragment === true, "snippet module must be marked as a fragment");
 });
 

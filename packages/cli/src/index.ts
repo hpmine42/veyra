@@ -8,9 +8,13 @@ import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSy
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { compile, makeLoader } from "../../compiler/src/index.ts";
+import { compile } from "../../compiler/src/index.ts";
+import { makeLoader } from "../../compiler/src/node-io.ts";
 import type { Diagnostic, VeyraIR } from "../../core/src/types.ts";
-import { exportProject, renderPng, projectDuration, loadAssets, exportFrames } from "../../runtime/src/index.ts";
+import { projectDuration } from "../../runtime/src/index.ts";
+import { renderPng, exportFrames } from "../../runtime/src/export.ts";
+import { loadAssets } from "../../runtime/src/assets.ts";
+import { exportVideo, detectFfmpeg } from "../../runtime/src/video-export.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "../../..");
@@ -115,7 +119,10 @@ async function runRender(argv: string[]): Promise<number> {
   // Flags that consume a value; everything else that does not start with "--" is a
   // positional argument. Without tracking consumed values, "--out out/seq" made
   // "out/seq" look like the source file.
-  const VALUE_FLAGS = new Set(["--frame", "--out", "--step", "--from", "--to", "--pattern"]);
+  const VALUE_FLAGS = new Set([
+    "--frame", "--out", "--step", "--from", "--to", "--pattern",
+    "--video", "--crf", "--container",
+  ]);
   const values = new Map<string, string>();
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -132,7 +139,10 @@ async function runRender(argv: string[]): Promise<number> {
   const flag = (name: string) => values.get(name);
   const file = positional[0];
   if (!file) {
-    console.error("usage: veyra render <file.vy> [--frame N] [--out DIR] [--step N] [--from A] [--to B]");
+    console.error(
+      "usage: veyra render <file.vy> [--frame N] [--out DIR] [--step N] [--from A] [--to B]\n" +
+      "       veyra render <file.vy> --video out.mp4 [--crf 18] [--container mp4|webm]",
+    );
     return 2;
   }
 
@@ -166,6 +176,37 @@ async function runRender(argv: string[]): Promise<number> {
   if (assets.loaded) console.log(`  loaded ${assets.loaded} image asset(s)`);
   for (const u of assets.unresolved) {
     console.log(`  asset ${u.id} unresolved (${u.reason}) — placeholder will be drawn`);
+  }
+
+  // ---- video: one call renders the timeline and pipes it through ffmpeg ----------
+  const videoOut = flag("--video");
+  if (videoOut !== undefined) {
+    const ffmpeg = detectFfmpeg();
+    if (!ffmpeg.available) {
+      console.error(
+        "ffmpeg is not installed, so --video cannot run.\n" +
+        "  Install ffmpeg, or use the browser playground (npm run dev:web), " +
+        "which records WebM/MP4 without any external binary.",
+      );
+      return 2;
+    }
+    const outFile = resolve(ROOT, videoOut);
+    mkdirSync(dirname(outFile), { recursive: true });
+    const container = (flag("--container") ?? (outFile.endsWith(".webm") ? "webm" : "mp4")) as "mp4" | "webm";
+    console.log(`  encoding ${duration} frames with ffmpeg ${ffmpeg.version ?? ""} → ${videoOut}`);
+
+    const result = await exportVideo(ir, {
+      outFile,
+      container,
+      crf: flag("--crf") ? Number(flag("--crf")) : undefined,
+      resources: assets.resources,
+      onProgress: (frame: number, total: number) => {
+        if (frame % 30 === 0 || frame === total) process.stdout.write(`  frame ${frame}/${total}\r`);
+      },
+    });
+    process.stdout.write(" ".repeat(40) + "\r");
+    console.log(`  wrote ${videoOut} (${(result.bytes / 1024 / 1024).toFixed(2)} MB, ${result.width}x${result.height} @ ${result.fps} fps)`);
+    return 0;
   }
 
   const single = flag("--frame");

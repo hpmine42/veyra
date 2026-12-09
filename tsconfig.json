@@ -9,15 +9,21 @@
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "types": [
-      "node"
+      "node",
+      "vite/client"
     ],
     "allowImportingTsExtensions": true,
     "lib": [
       "ES2022",
       "DOM"
-    ]
+    ],
+    "jsx": "preserve"
   },
   "include": [
-    "packages/**/*.ts"
+    "packages/**/*.ts",
+    "web/src/**/*.ts",
+    "vite.config.ts",
+    "tests/**/*.ts",
+    "demo/**/*.ts"
   ]
 }

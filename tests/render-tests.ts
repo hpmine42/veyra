@@ -5,8 +5,11 @@
 // would not notice that nothing is ever drawn.
 
 import { readFileSync, existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { compile, makeLoader } from "../packages/compiler/src/index.ts";
+import { compile } from "../packages/compiler/src/index.ts";
+import { makeLoader } from "../packages/compiler/src/node-io.ts";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import {
   renderFrame,
@@ -14,16 +17,18 @@ import {
   resolveTransform,
   sampleAnimation,
   transitionState,
-  loadAssets,
-  resolveAssetPath,
 } from "../packages/runtime/src/index.ts";
+import { loadAssets, resolveAssetPath } from "../packages/runtime/src/assets.ts";
 
 export interface RenderTest {
   name: string;
   run: () => void | Promise<void>;
 }
 
-const ROOT = "/home/user/veyra";
+// Resolved from this file, never hardcoded: CI checks the repository out at a
+// different path, and a fixed path made every render test fail with ENOENT while
+// passing locally.
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 function build(rel: string): any {
   const path = `${ROOT}/${rel}`;
@@ -122,6 +127,27 @@ function renderSyntheticPng(w: number, h: number): Buffer {
   return c.toBuffer("image/png");
 }
 
+/** Describe the font environment, for failures that are really about fonts. */
+function fontDiagnostics(): string {
+  const canvas = createCanvas(120, 40);
+  const ctx: any = canvas.getContext("2d");
+  const probes = ["sans-serif", "DejaVu Sans", "Liberation Sans", "Inter", "Arial"];
+  const found: string[] = [];
+  for (const family of probes) {
+    ctx.clearRect(0, 0, 120, 40);
+    ctx.fillStyle = "#000";
+    ctx.font = `24px ${family}`;
+    ctx.fillText("Ag", 4, 30);
+    const data = ctx.getImageData(0, 0, 120, 40).data;
+    let painted = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i] > 0) painted++;
+    if (painted > 20) found.push(family);
+  }
+  return found.length
+    ? ` [fonts that paint: ${found.join(", ")}]`
+    : ` [no font painted anything — the runner has no usable font installed; install fonts-dejavu-core]`;
+}
+
 export const renderTests: RenderTest[] = [
   {
     name: "render: solid background fills every corner",
@@ -148,7 +174,10 @@ export const renderTests: RenderTest[] = [
       const bg: [number, number, number] = [11, 31, 51];
       assert(contentPixels(hidden.data, bg) < 200, "frame 0 should be (almost) empty");
       const n = contentPixels(visible.data, bg);
-      assert(n > 2000, `frame 60 should contain text, found ${n} differing pixels`);
+      // Text rendering depends on a system font being resolvable. On a bare CI runner
+      // there may be none at all, which is an environment problem, not a renderer bug
+      // — say so explicitly instead of reporting "text did not paint".
+      assert(n > 2000, `frame 60 should contain text, found ${n} differing pixels${fontDiagnostics()}`);
     },
   },
   {
@@ -158,13 +187,13 @@ export const renderTests: RenderTest[] = [
       const clip = ir.compositions["composition://main"].timeline.tracks[0].clips[1];
       const first = clip.animations.find((a: any) => a.property === "transform.position.y");
       assert(!!first, "position.y animation missing");
-      const atStart = sampleAnimation(first, 0, 30);
-      const atEnd = sampleAnimation(first, 36, 30);
+      const atStart = sampleAnimation(first, 0, 30) as number;
+      const atEnd = sampleAnimation(first, 36, 30) as number;
       assert(atStart === 660, `start value was ${atStart}, expected 660`);
       assert(atEnd === 540, `end value was ${atEnd}, expected 540`);
       // OutBack overshoots past the target before settling; if easing were ignored
       // the sampled value could never be below the destination.
-      const mid = sampleAnimation(first, 20, 30);
+      const mid = sampleAnimation(first, 20, 30) as number;
       assert(mid < 540, `outBack should overshoot below 540, got ${mid}`);
     },
   },
@@ -385,6 +414,32 @@ export const renderTests: RenderTest[] = [
       assert(resolveAssetPath("https://example.com/x.png", dir) === null, "remote path must not resolve locally");
 
       rmSync(dir, { recursive: true, force: true });
+    },
+  },
+  {
+    name: "render: the demo project renders every section",
+    async run() {
+      // demo/showcase.vy is the thing a human looks at when evaluating Veyra, so it
+      // is a test fixture too: if it stops compiling or loading its assets, the demo
+      // is broken even though the examples still pass.
+      const path = `${ROOT}/demo/showcase.vy`;
+      const res = compile(readFileSync(path, "utf8"), path, makeLoader(ROOT));
+      assert(!!res.ir, `demo failed to compile: ${JSON.stringify(res.diagnostics.slice(0, 3))}`);
+      const ir: any = res.ir;
+      assert(projectDuration(ir) === 240, `demo should be 240 frames, got ${projectDuration(ir)}`);
+
+      const assets = await loadAssets(ir, { baseDir: `${ROOT}/demo` });
+      assert(assets.loaded === 2, `demo should load 2 assets, got ${assets.loaded}: ${JSON.stringify(assets.unresolved)}`);
+
+      // One frame per section must contain actual content.
+      for (const [frame, label] of [[45, "title"], [110, "photo"], [150, "badge"], [230, "outro"]] as const) {
+        const canvas = createCanvas(ir.project.resolution.width, ir.project.resolution.height);
+        const ctx: any = canvas.getContext("2d");
+        renderFrame(ctx, { ir, frame }, { resources: assets.resources });
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const n = contentPixels(data, [10, 17, 40], 26);
+        assert(n > 3000, `${label} frame ${frame} looks empty (${n} content pixels)`);
+      }
     },
   },
   {
