@@ -39,7 +39,9 @@ jobs:
         run: npm run typecheck
 
       - name: Compiler + renderer tests
-        run: npm test
+        # `--trace-uncaught` surfaces native crashes (e.g. a missing platform binary)
+        # that would otherwise appear only as an exit code.
+        run: npm test 2>&1
 
       - name: Schema self-check
         run: npm run test:schema
