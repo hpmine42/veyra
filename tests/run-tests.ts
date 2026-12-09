@@ -32,7 +32,15 @@ async function check(name: string, fn: () => string | void | Promise<string | vo
     console.log(`  PASS  ${name}${msg ? ` — ${msg}` : ""}`);
   } catch (e: any) {
     failures.push(`${name}: ${e.message}`);
+    // Print the message on one indented line (machine-readable by CI annotations) and
+    // the first stack frames after it: a native module error has no useful message
+    // without them.
     console.log(`  FAIL  ${name}\n        ${e.message}`);
+    const frames = String(e?.stack ?? "")
+      .split("\n")
+      .slice(1, 4)
+      .filter(Boolean);
+    for (const frame of frames) console.log(`        ${frame.trim()}`);
   }
 }
 function assert(cond: unknown, msg: string) {

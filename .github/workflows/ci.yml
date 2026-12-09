@@ -56,7 +56,8 @@ jobs:
           # blocked. Check-run annotations come back through the API, so the failing
           # assertion is readable even then.
           if [ -f test-output.log ] && grep -q "FAIL" test-output.log; then
-            grep -E "FAIL|Error|error:" test-output.log | head -20 | while IFS= read -r line; do
+            # The reason a test failed is on the line AFTER the FAIL line, indented.
+            grep -A1 "FAIL" test-output.log | grep -v "^--$" | head -40 | while IFS= read -r line; do
               echo "::error title=Test failure::$line"
             done
           fi
