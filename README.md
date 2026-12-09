@@ -40,6 +40,17 @@ Veyra render — examples/example11_render.vy
   wrote out/frame_045.png
 ```
 
+### See it move
+
+```bash
+npm run demo          # http://localhost:5173 — scrub the timeline in a browser
+npm run demo:sheet    # one contact-sheet PNG of the whole 8 s demo
+```
+
+`demo/showcase.vy` exercises every renderer feature (title, mask, transition,
+image assets, outro). The preview server rasterises each frame on demand — there
+is no video file, and a frame takes ~30 ms. See `demo/README.md`.
+
 ```console
 $ npm run validate:examples
 Veyra validator — checking 11 file(s)

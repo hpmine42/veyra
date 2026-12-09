@@ -388,6 +388,32 @@ export const renderTests: RenderTest[] = [
     },
   },
   {
+    name: "render: the demo project renders every section",
+    async run() {
+      // demo/showcase.vy is the thing a human looks at when evaluating Veyra, so it
+      // is a test fixture too: if it stops compiling or loading its assets, the demo
+      // is broken even though the examples still pass.
+      const path = `${ROOT}/demo/showcase.vy`;
+      const res = compile(readFileSync(path, "utf8"), path, makeLoader(ROOT));
+      assert(!!res.ir, `demo failed to compile: ${JSON.stringify(res.diagnostics.slice(0, 3))}`);
+      const ir: any = res.ir;
+      assert(projectDuration(ir) === 240, `demo should be 240 frames, got ${projectDuration(ir)}`);
+
+      const assets = await loadAssets(ir, { baseDir: `${ROOT}/demo` });
+      assert(assets.loaded === 2, `demo should load 2 assets, got ${assets.loaded}: ${JSON.stringify(assets.unresolved)}`);
+
+      // One frame per section must contain actual content.
+      for (const [frame, label] of [[45, "title"], [110, "photo"], [150, "badge"], [230, "outro"]] as const) {
+        const canvas = createCanvas(ir.project.resolution.width, ir.project.resolution.height);
+        const ctx: any = canvas.getContext("2d");
+        renderFrame(ctx, { ir, frame }, { resources: assets.resources });
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const n = contentPixels(data, [10, 17, 40], 26);
+        assert(n > 3000, `${label} frame ${frame} looks empty (${n} content pixels)`);
+      }
+    },
+  },
+  {
     name: "render: png export is a valid image of the right size",
     async run() {
       const ir = build("examples/example01_simple.vy");

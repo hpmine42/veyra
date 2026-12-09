@@ -12,7 +12,9 @@
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm run test && npm run test:schema",
     "test:schema": "tsx tests/schema-examples.ts",
-    "render": "tsx packages/cli/src/index.ts render"
+    "render": "tsx packages/cli/src/index.ts render",
+    "demo": "tsx demo/server.ts",
+    "demo:sheet": "tsx demo/tools/sheet.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
