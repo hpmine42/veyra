@@ -224,6 +224,19 @@ Deliberately not implemented, and stated rather than faked: `Mask.path`/`Mask.im
 blur/sharpen/distortion/motion-blur, real video decoding (needs ffmpeg), and live
 remote assets. See the M1 section of `VEYRA_ROADMAP.md`.
 
+## What the renderer needs from its environment
+
+Text is drawn through the platform font stack. A container with **no fonts installed**
+renders text layers as nothing — silently, because an empty frame is still a valid
+frame. Two safeguards:
+
+- text emits a fallback chain (`Inter` → `DejaVu Sans` → `Liberation Sans` → `Helvetica`
+  → `Arial` → `sans-serif`), so any installed font paints;
+- the render tests report which fonts painted anything, so a fontless environment is
+  diagnosed as that rather than as a renderer bug.
+
+CI installs `fonts-dejavu-core` when `fc-list` is empty.
+
 ## Deploying the playground
 
 The site is static, so GitHub Pages needs no server:
