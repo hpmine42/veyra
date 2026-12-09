@@ -1,7 +1,13 @@
 // Playground logic tests — run with: npm run test:web
 //
-// jsdom provides the DOM globals; @napi-rs/canvas stands in for the browser canvas
-// because the runtime only needs canvas semantics, not a browser.
+// No DOM implementation is needed: the modules under test only touch `window` and
+// `Image` inside functions we do not call here (`loadImageFromBlob`), and
+// @napi-rs/canvas stands in for the browser canvas because the runtime only needs
+// canvas semantics, not a browser.
+//
+// This deliberately avoids jsdom. jsdom requires @napi-rs/canvas@^1 and the project
+// pins ^0.1, which makes `npm ci` fail with ERESOLVE — a test-only dependency is not
+// worth a broken install.
 //
 // What this proves:
 //   1. the compile worker's body produces the same result the CLI would
@@ -11,15 +17,20 @@
 // What it does NOT prove: Monaco renders, layout looks right, workers boot in a
 // browser. Those need a real browser; see the note printed at the end.
 
-import { JSDOM } from "jsdom";
 import { createCanvas } from "@napi-rs/canvas";
 import { SAMPLES } from "../src/samples.ts";
 import { compile, makeNullLoader } from "../../packages/compiler/src/index.ts";
 import { projectDuration } from "../../packages/runtime/src/index.ts";
 
-const dom = new JSDOM("<!doctype html><canvas id=c></canvas>");
-(globalThis as any).window = dom.window;
-(globalThis as any).Image = dom.window.Image;
+// Minimal stubs for the globals the browser modules reference at call time. If a test
+// ever needs real DOM behaviour, that is the signal to add a DOM *and* accept its
+// dependency cost — not before.
+(globalThis as any).window ??= globalThis;
+(globalThis as any).Image ??= class {
+  width = 0;
+  height = 0;
+  src = "";
+};
 
 let pass = 0;
 let fail = 0;
