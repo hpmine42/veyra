@@ -39,9 +39,24 @@ jobs:
         run: npm run typecheck
 
       - name: Compiler + renderer tests
-        # `--trace-uncaught` surfaces native crashes (e.g. a missing platform binary)
-        # that would otherwise appear only as an exit code.
-        run: npm test 2>&1
+        # Tee the output to a file AND upload it: the Actions log endpoint was not
+        # reachable from the environment that diagnosed this failure, so the artifact
+        # is the reliable channel.
+        run: |
+          set +e
+          npm test > test-output.log 2>&1
+          status=$?
+          cat test-output.log
+          exit $status
+
+      - name: Upload test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output
+          path: test-output.log
+          if-no-files-found: warn
+          retention-days: 3
 
       - name: Schema self-check
         run: npm run test:schema
