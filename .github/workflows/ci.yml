@@ -49,14 +49,17 @@ jobs:
           cat test-output.log
           exit $status
 
-      - name: Upload test output
+      - name: Annotate failures from the test log
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-output
-          path: test-output.log
-          if-no-files-found: warn
-          retention-days: 3
+        run: |
+          # Artifacts and raw logs are both served from a blob store that may be
+          # blocked. Check-run annotations come back through the API, so the failing
+          # assertion is readable even then.
+          if [ -f test-output.log ] && grep -q "FAIL" test-output.log; then
+            grep -E "FAIL|Error|error:" test-output.log | head -20 | while IFS= read -r line; do
+              echo "::error title=Test failure::$line"
+            done
+          fi
 
       - name: Schema self-check
         run: npm run test:schema
