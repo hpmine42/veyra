@@ -7,9 +7,11 @@ representation (`vyir/1`) that a browser runtime renders. The language is design
 so that a model can write it, and a compiler can prove it wrong — before a single
 pixel is rendered.
 
-> **Status: Milestone M0 complete.** The language is fully specified and
-> *executable as tooling*: lexer, parser, semantic/type checker, IR lowerer,
-> schema validation, CLI and test suite. Nothing is rendered yet — that is M1.
+> **Status: Milestones M0 and M1 complete.** The language is fully specified and
+> executable as tooling (lexer, parser, semantic/type checker, IR lowerer, schema
+> validation, CLI, 73-test suite) **and it renders**: `veyra render` turns a `.vy`
+> file into real PNG frames — layers, animation, masks, transitions, effects, 3D
+> projection. Rendering is deterministic byte for byte.
 
 ## Quick start
 
@@ -17,9 +19,25 @@ pixel is rendered.
 npm install
 
 npm run validate           # validate the examples, print diagnostics + IR status
-npm run test               # 56-assertion test suite (content, determinism, codes)
+npm run render -- examples/example11_render.vy --frame 45 --out out
+npm run test               # 73-assertion suite (IR content, easing, real pixels)
 npm run typecheck          # tsc --noEmit, strict
-npm run check              # typecheck + tests + schema self-check (the M0 gate)
+npm run check              # typecheck + tests + schema self-check
+```
+
+`veyra render` takes either one frame or a whole range:
+
+```bash
+veyra render examples/example01_simple.vy --frame 60 --out out   # one PNG
+veyra render examples/example01_simple.vy --out out/seq --step 30  # every 30th frame
+veyra render examples/example01_simple.vy --out out/clip --from 0 --to 72
+```
+
+```console
+$ npm run render -- examples/example11_render.vy --frame 45 --out out
+Veyra render — examples/example11_render.vy
+  1280x720 @ 30 fps, 120 frames
+  wrote out/frame_045.png
 ```
 
 ```console
@@ -90,8 +108,14 @@ packages/compiler/src/lexer.ts    tokens with spans
 packages/compiler/src/parser.ts   recursive descent -> AST
 packages/compiler/src/typecheck.ts names, types, arity, units, animatability
 packages/compiler/src/lower.ts    AST -> vyir/1 (+ structured warnings)
-packages/cli/src/index.ts         `veyra validate`
-tests/                            test suite (M0 gate)
+packages/runtime/src/compositor.ts frame clock, track ordering, masks, transitions
+packages/runtime/src/layers.ts    per-clip drawing (solid/text/shape/image/3D) + effects
+packages/runtime/src/animation.ts easing table, keyframe sampling, RuntimeExpr eval
+packages/runtime/src/color.ts     hex/rgba/hsl -> CSS, deterministic rounding
+packages/runtime/src/assets.ts    local image resolution (remote URIs never fetched)
+packages/runtime/src/export.ts    PNG frame export
+packages/cli/src/index.ts         `veyra validate` + `veyra render`
+tests/                            test suite (compiler + renderer)
 examples/                         the examples as real .vy files
 ```
 
@@ -135,7 +159,38 @@ resolved additively in `vyir/1`:
    (`UNIT_MISMATCH`, `MISSING_FIELD`, …), spans, and suggested fixes.
 4. **Additive IR evolution.** New nodes never break an existing `vyir` major.
 
-## Next: Milestone M1
+## What M1 actually verifies
 
-A WebGL2 "hello layer": one solid clip plus one text clip rendered to a real
-frame, driven by the IR this compiler already emits. See `VEYRA_ROADMAP.md`.
+`npm test` draws frames and inspects **pixels**, because an IR-only test would not
+notice that nothing is ever painted:
+
+- every frame corner carries the project background colour (the whole frame is filled);
+- text produces glyph pixels, and a fade genuinely starts empty;
+- easing curves hit their endpoints exactly and `OutBack` really overshoots;
+- `transform.position.y` (component animations) actually moves the clip;
+- sequences map absolute frames onto the right child composition and background;
+- masks clip: an inset rect leaves the corner untouched, an ellipse keeps top-centre;
+- slide/fade/wipe transitions are verified as pure functions (`transitionState`);
+- the 3D camera projection centres a sphere on its look-at target;
+- two renders of one frame are **byte-identical**, including across processes;
+- missing assets draw the documented placeholder instead of an empty frame;
+- out-of-range frame numbers clamp instead of throwing;
+- local image assets load and honour `fit: contain` (letterbox bars stay background).
+
+## Milestone M1: what renders, and what does not
+
+Rendered by the CPU canvas backend: solid, text (multi-line, alignment), shapes
+(rect/circle/ellipse/polygon with fill, gradient, stroke), images (`contain`/`cover`),
+null layers, 2D transforms + animation, masks (rect/ellipse, feather, invert),
+transitions (cut, fade, dissolve, wipe, slide, zoom), blend modes, and these
+effects: noise (deterministic), glow, colour-correct/grade, chromatic aberration.
+3D scenes are **projected** (camera, lambert shading, ground plane) but not meshed.
+
+Deliberately not implemented, and stated rather than faked: `Mask.path`/`Mask.image`,
+blur/sharpen/distortion/motion-blur, real video decoding (needs ffmpeg), and live
+remote assets. See the M1 section of `VEYRA_ROADMAP.md`.
+
+## Next: Milestone M2
+
+Video/audio decode and mux (ffmpeg), a real 3D backend, and a WebGL2/WebGPU
+rasteriser behind the same IR so the same project renders in a browser preview.

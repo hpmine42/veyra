@@ -1,0 +1,403 @@
+// Veyra render tests (M1).
+//
+// These tests assert on real pixels, not on the IR. The point of M1 is that the
+// runtime can turn data into a picture; a test suite that only inspects the IR
+// would not notice that nothing is ever drawn.
+
+import { readFileSync, existsSync } from "node:fs";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
+import { compile, makeLoader } from "../packages/compiler/src/index.ts";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import {
+  renderFrame,
+  projectDuration,
+  resolveTransform,
+  sampleAnimation,
+  transitionState,
+  loadAssets,
+  resolveAssetPath,
+} from "../packages/runtime/src/index.ts";
+
+export interface RenderTest {
+  name: string;
+  run: () => void | Promise<void>;
+}
+
+const ROOT = "/home/user/veyra";
+
+function build(rel: string): any {
+  const path = `${ROOT}/${rel}`;
+  const res = compile(readFileSync(path, "utf8"), path, makeLoader(ROOT));
+  if (!res.ir) throw new Error(`no IR for ${rel}: ${JSON.stringify(res.diagnostics?.slice(0, 3))}`);
+  return res.ir;
+}
+
+function render(ir: any, frame: number) {
+  const { width, height } = ir.project.resolution;
+  const canvas = createCanvas(width, height);
+  const ctx: any = canvas.getContext("2d");
+  const info = renderFrame(ctx, { ir, frame });
+  return { canvas, ctx, info, width, height, data: ctx.getImageData(0, 0, width, height).data };
+}
+
+function px(data: any, width: number, x: number, y: number): [number, number, number, number] {
+  const i = (Math.round(y) * width + Math.round(x)) * 4;
+  return [data[i], data[i + 1], data[i + 2], data[i + 3]];
+}
+
+function near(actual: number, expected: number, tol = 8): boolean {
+  return Math.abs(actual - expected) <= tol;
+}
+
+function assert(cond: boolean, msg: string): void {
+  if (!cond) throw new Error(msg);
+}
+
+/** Count pixels that differ from `bg` by more than `threshold`. */
+function contentPixels(data: any, bg: [number, number, number], threshold = 20): number {
+  let n = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (
+      Math.abs(data[i] - bg[0]) > threshold ||
+      Math.abs(data[i + 1] - bg[1]) > threshold ||
+      Math.abs(data[i + 2] - bg[2]) > threshold
+    ) n++;
+  }
+  return n;
+}
+
+/**
+ * A one-clip composition used to test rendering features in isolation.
+ * The clip is a white solid spanning the whole 640x360 frame.
+ */
+function synthetic(opts: { mask?: any }): any {
+  return {
+    vyir: "1",
+    project: {
+      name: "synthetic",
+      resolution: { width: 640, height: 360 },
+      frameRate: 30,
+      main: "composition://main",
+      backgroundColor: { space: "hex", value: "#000000" },
+    },
+    assets: [],
+    compositions: {
+      "composition://main": {
+        id: "composition://main",
+        kind: "timeline",
+        timeline: {
+          id: "timeline://main",
+          durationFrames: 10,
+          frameRate: 30,
+          tracks: [
+            {
+              id: "track://1",
+              name: "t",
+              kind: "video",
+              clips: [
+                {
+                  id: "clip://1",
+                  type: "solid",
+                  name: "white",
+                  startFrame: 0,
+                  durationFrames: 10,
+                  source: { color: { space: "hex", value: "#ffffff" } },
+                  ...(opts.mask ? { mask: opts.mask } : {}),
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  };
+}
+
+/** A solid-colour PNG, used to test asset loading without shipping a fixture. */
+function renderSyntheticPng(w: number, h: number): Buffer {
+  const c = createCanvas(w, h);
+  const ctx: any = c.getContext("2d");
+  ctx.fillStyle = "#33cc99";
+  ctx.fillRect(0, 0, w, h);
+  return c.toBuffer("image/png");
+}
+
+export const renderTests: RenderTest[] = [
+  {
+    name: "render: solid background fills every corner",
+    run() {
+      const ir = build("examples/example01_simple.vy");
+      const { data, width, height } = render(ir, 60);
+      const corners = [
+        px(data, width, 2, 2),
+        px(data, width, width - 3, 2),
+        px(data, width, 2, height - 3),
+        px(data, width, width - 3, height - 3),
+      ];
+      for (const c of corners) {
+        assert(near(c[0], 11) && near(c[1], 31) && near(c[2], 51), `corner was ${c.join(",")}, expected #0b1f33`);
+      }
+    },
+  },
+  {
+    name: "render: text paints glyph pixels and fade-in is visible",
+    run() {
+      const ir = build("examples/example01_simple.vy");
+      const hidden = render(ir, 0);
+      const visible = render(ir, 60);
+      const bg: [number, number, number] = [11, 31, 51];
+      assert(contentPixels(hidden.data, bg) < 200, "frame 0 should be (almost) empty");
+      const n = contentPixels(visible.data, bg);
+      assert(n > 2000, `frame 60 should contain text, found ${n} differing pixels`);
+    },
+  },
+  {
+    name: "render: ease curves reach their endpoints exactly",
+    run() {
+      const ir = build("examples/example05_animated.vy");
+      const clip = ir.compositions["composition://main"].timeline.tracks[0].clips[1];
+      const first = clip.animations.find((a: any) => a.property === "transform.position.y");
+      assert(!!first, "position.y animation missing");
+      const atStart = sampleAnimation(first, 0, 30);
+      const atEnd = sampleAnimation(first, 36, 30);
+      assert(atStart === 660, `start value was ${atStart}, expected 660`);
+      assert(atEnd === 540, `end value was ${atEnd}, expected 540`);
+      // OutBack overshoots past the target before settling; if easing were ignored
+      // the sampled value could never be below the destination.
+      const mid = sampleAnimation(first, 20, 30);
+      assert(mid < 540, `outBack should overshoot below 540, got ${mid}`);
+    },
+  },
+  {
+    name: "render: component animations move the clip",
+    run() {
+      const ir = build("examples/example05_animated.vy");
+      const clip = ir.compositions["composition://main"].timeline.tracks[0].clips[1];
+      const a = resolveTransform(clip.transform, clip.animations, 0, 30);
+      const b = resolveTransform(clip.transform, clip.animations, 36, 30);
+      assert(near(a.position[1], 660, 1), `y at frame 0 was ${a.position[1]}, expected 660`);
+      assert(near(b.position[1], 540, 1), `y at frame 36 was ${b.position[1]}, expected 540`);
+      assert(near(a.position[0], 960, 1), "x must stay at its static value");
+    },
+  },
+  {
+    name: "render: sequence maps absolute frames onto child compositions",
+    run() {
+      const ir = build("examples/example03_documentary.vy");
+      const total = projectDuration(ir);
+      assert(total === 375, `sequence duration was ${total}, expected 375`);
+      // Intro (#0b1f33) -> chapter (#102a43) -> outro (#06121f)
+      const a = render(ir, 0);
+      const b = render(ir, 200);
+      const c = render(ir, 370);
+      const ca = px(a.data, a.width, 4, 4);
+      const cb = px(b.data, b.width, 4, 4);
+      const cc = px(c.data, c.width, 4, 4);
+      assert(near(ca[0], 11) && near(ca[2], 51), `intro bg was ${ca.join(",")}`);
+      assert(near(cb[0], 16) && near(cb[2], 67), `chapter bg was ${cb.join(",")}`);
+      assert(near(cc[0], 6) && near(cc[2], 31), `outro bg was ${cc.join(",")}`);
+      assert(b.info.compositionId !== a.info.compositionId, "frames must resolve to different compositions");
+    },
+  },
+  {
+    name: "render: ellipse mask leaves corners transparent",
+    run() {
+      // A synthetic IR keeps this test about the mask: real examples carry overlay
+      // tracks and placeholder art, which would make a corner probe ambiguous.
+      // The canvas is opaque because the project background is painted first, so
+      // the mask is observed as "the clip's white did not land here" rather than
+      // as transparency. Measuring RGB is the correct probe.
+      const ir = synthetic({ mask: { shape: "ellipse" } });
+      const { data, width, height } = render(ir, 5);
+      const corner = px(data, width, 4, 4);
+      assert(corner[0] < 40 && corner[1] < 40, `masked corner should be background, was ${corner.join(",")}`);
+      const middle = px(data, width, width / 2, height / 2);
+      assert(near(middle[0], 255) && near(middle[1], 255), `centre should be white, was ${middle.join(",")}`);
+      // The ellipse is inscribed in the frame, so the top edge *midpoint* is still
+      // inside it — the clip is visible along the top-centre. A diagonal probe is
+      // the one that must fall outside.
+      const diagonal = px(data, width, width * 0.12, height * 0.12);
+      assert(diagonal[0] < 40, `diagonal probe should be clipped, was ${diagonal.join(",")}`);
+      const topMid = px(data, width, width / 2, 3);
+      assert(topMid[0] > 200, `inscribed ellipse should still cover top-centre, was ${topMid.join(",")}`);
+    },
+  },
+  {
+    name: "render: rect mask and unmasked clip differ in the corners",
+    run() {
+      // A rect mask with explicit geometry must clip; without geometry it covers
+      // the full frame and therefore changes nothing. (x, y) is the mask CENTRE,
+      // matching `Mask.ellipse(960, 540, ...)` in the canonical examples.
+      const inset = render(synthetic({ mask: { shape: "rect", rect: { x: 320, y: 180, w: 440, h: 240 } } }), 5);
+      const plain = render(synthetic({}), 5);
+      const ci = px(inset.data, inset.width, 4, 4);
+      const cp = px(plain.data, plain.width, 4, 4);
+      assert(ci[0] < 40, `inset rect mask corner should be background, was ${ci.join(",")}`);
+      assert(cp[0] > 215, `unmasked corner should be white, was ${cp.join(",")}`);
+      const centre = px(inset.data, inset.width, inset.width / 2, inset.height / 2);
+      assert(centre[0] > 215, `mask interior should be white, was ${centre.join(",")}`);
+    },
+  },
+  {
+    name: "render: slide transition semantics (left)",
+    run() {
+      const W = 1920, H = 1080;
+      const left = (role: "from" | "to", p: number) =>
+        transitionState({ id: "t", kind: "slide", durationFrames: 30, direction: "left" } as any, p, role, W, H);
+
+      // Incoming clip starts one full frame to the right and arrives at 0.
+      assert(left("to", 0).translate[0] === W, `incoming at p=0 was ${left("to", 0).translate[0]}, expected ${W}`);
+      assert(left("to", 0.5).translate[0] === W / 2, "incoming should be halfway at p=0.5");
+      assert(left("to", 1).translate[0] === 0, "incoming must land exactly at 0");
+      // Outgoing clip leaves towards the left.
+      assert(left("from", 0).translate[0] === 0, "outgoing must start in place");
+      assert(left("from", 0.5).translate[0] === -W / 2, "outgoing should be halfway out at p=0.5");
+      assert(left("from", 1).translate[0] === -W, `outgoing at p=1 was ${left("from", 1).translate[0]}`);
+      // No alpha change for a slide: the frame is always filled.
+      assert(left("from", 0.5).alpha === 1 && left("to", 0.5).alpha === 1, "slide must not fade");
+    },
+  },
+  {
+    name: "render: fade and wipe transition semantics",
+    run() {
+      const W = 1920, H = 1080;
+      const fade = (role: "from" | "to", p: number) =>
+        transitionState({ id: "t", kind: "fade", durationFrames: 30 } as any, p, role, W, H);
+      assert(fade("from", 0.25).alpha === 0.75, `fading-out alpha was ${fade("from", 0.25).alpha}`);
+      assert(fade("to", 0.25).alpha === 0.75, `fading-in alpha was ${fade("to", 0.25).alpha}`);
+
+      const wipe = transitionState(
+        { id: "t", kind: "wipe", durationFrames: 30, direction: "left" } as any, 0.5, "to", W, H,
+      );
+      assert(!!wipe.clipRect, "wipe must clip the incoming clip");
+      assert(near(wipe.clipRect!.w, W / 2, 1), `wipe width was ${wipe.clipRect!.w}, expected ${W / 2}`);
+    },
+  },
+  {
+    name: "render: 3D sphere is centred on the camera target",
+    run() {
+      const ir = build("examples/example06_3d.vy");
+      const { data, width, height } = render(ir, 0);
+      // Find the blue-ish sphere pixels.
+      let minX = 1e9, maxX = -1, minY = 1e9, maxY = -1;
+      for (let y = 0; y < height; y += 2) {
+        for (let x = 0; x < width; x += 2) {
+          const [r, g, b] = px(data, width, x, y);
+          if (b > r + 40 && b > 80) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      assert(maxX > 0, "no sphere pixels found");
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      assert(near(cx, width / 2, 6), `sphere centre x was ${cx}, expected ${width / 2}`);
+      // The camera looks slightly down at the origin, so the sphere sits just above centre.
+      assert(cy < height / 2 && cy > height / 4, `sphere centre y was ${cy}, expected upper-middle`);
+      const radius = (maxX - minX) / 2;
+      assert(radius > 120 && radius < 260, `sphere radius was ${radius}, expected ~198px`);
+    },
+  },
+  {
+    name: "render: rendering is deterministic",
+    run() {
+      const ir = build("examples/example02_cinematic.vy");
+      const a = render(ir, 40);
+      const b = render(ir, 40);
+      const ba = a.canvas.toBuffer("image/png");
+      const bb = b.canvas.toBuffer("image/png");
+      assert(ba.length === bb.length, `png sizes differ: ${ba.length} vs ${bb.length}`);
+      assert(Buffer.compare(ba, bb) === 0, "two renders of the same frame are not byte-identical");
+    },
+  },
+  {
+    name: "render: missing asset draws a visible placeholder, not a crash",
+    run() {
+      const ir = build("examples/example04_overlap.vy");
+      const { data, width, height } = render(ir, 20);
+      // The placeholder has a distinctive red-ish tint (255,60,90 at 18% over black).
+      let reddish = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > data[i + 2] + 10 && data[i] > 20) reddish++;
+      }
+      assert(reddish > 1000, `expected a placeholder block, found ${reddish} reddish pixels`);
+      void width; void height;
+    },
+  },
+  {
+    name: "render: out-of-range frames clamp instead of throwing",
+    run() {
+      const ir = build("examples/example01_simple.vy");
+      const total = projectDuration(ir);
+      const last = render(ir, total + 500);
+      const first = render(ir, -20);
+      assert(last.info.frame === total - 1, `clamped end frame was ${last.info.frame}`);
+      assert(first.info.frame === 0, `clamped start frame was ${first.info.frame}`);
+    },
+  },
+  {
+    name: "render: local image assets are loaded and honour fit",
+    async run() {
+      // Write a temporary 400x300 image next to a temporary project and check that
+      // it is decoded, inserted with the expected aspect ratio, and that remote
+      // URIs are reported instead of being fetched.
+      const dir = `${ROOT}/out/test-assets`;
+      mkdirSync(dir, { recursive: true });
+      const pngPath = `${dir}/src.png`;
+      writeFileSync(pngPath, renderSyntheticPng(400, 300));
+
+      const ir = synthetic({});
+      ir.assets = { "asset://1": { id: "asset://1", kind: "image", uri: "./src.png", missing: false } };
+      ir.compositions["composition://main"].timeline.tracks = [
+        {
+          id: "track://1", name: "t", kind: "video",
+          clips: [{
+            id: "clip://1", type: "image", name: "img", startFrame: 0, durationFrames: 10,
+            source: { assetId: "asset://1", fit: "contain" },
+          }],
+        },
+      ];
+
+      const loaded = await loadAssets(ir, { baseDir: dir });
+      assert(loaded.loaded === 1, `expected 1 loaded asset, got ${loaded.loaded} (${JSON.stringify(loaded.unresolved)})`);
+      assert(!!loaded.resources.images?.["asset://1"], "image missing from the resource table");
+
+      const canvas = createCanvas(640, 360);
+      const ctx: any = canvas.getContext("2d");
+      renderFrame(ctx, { ir, frame: 5 }, { resources: loaded.resources });
+      const data = ctx.getImageData(0, 0, 640, 360).data;
+      // 400x300 contain-fitted into 640x360 => 480x360, leaving 80px bars each side.
+      const centre = px(data, 640, 320, 180);
+      const bar = px(data, 640, 20, 180);
+      // The fixture is #33cc99; the bar must remain the black background.
+      assert(near(centre[0], 51) && near(centre[1], 204) && near(centre[2], 153),
+        `image should paint its own colour at the centre, was ${centre.join(",")}`);
+      assert(bar[0] < 40 && bar[1] < 40, `letterbox bar should stay background, was ${bar.join(",")}`);
+
+      // A remote URI must be reported, never fetched.
+      const remote = synthetic({});
+      remote.assets = { "asset://9": { id: "asset://9", kind: "image", uri: "https://example.com/x.png", missing: false } };
+      const r = await loadAssets(remote, { baseDir: dir });
+      assert(r.unresolved.length === 1, "remote assets must be reported as unresolved");
+      assert(resolveAssetPath("https://example.com/x.png", dir) === null, "remote path must not resolve locally");
+
+      rmSync(dir, { recursive: true, force: true });
+    },
+  },
+  {
+    name: "render: png export is a valid image of the right size",
+    async run() {
+      const ir = build("examples/example01_simple.vy");
+      const r = render(ir, 60);
+      const png = r.canvas.toBuffer("image/png");
+      // PNG magic number.
+      assert(png[0] === 0x89 && png[1] === 0x50 && png[2] === 0x4e && png[3] === 0x47, "not a PNG");
+      const img = await loadImage(png);
+      assert(img.width === r.width && img.height === r.height, `decoded ${img.width}x${img.height}, expected ${r.width}x${r.height}`);
+      assert(existsSync(`${ROOT}/examples/example01_simple.vy`), "example file vanished");
+    },
+  },
+];

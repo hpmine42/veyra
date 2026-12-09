@@ -815,6 +815,21 @@ class Lower {
       }
       const shape = kind === "ellipse" ? "ellipse" : kind === "rect" ? "rect" : kind === "path" ? "path" : "image";
       const m: MaskIR = { shape };
+      if (shape === "rect" || shape === "ellipse") {
+        // Mask.rect(x, y, w, h): the geometry is the whole point of the mask, and
+        // dropping it forced the renderer to invent a shape. Named args are
+        // supported the same way as everywhere else.
+        const bound = this.bindArgs(["x", "y", "w", "h"], args, named);
+        const nums = bound.map((b) => (b ? this.toNumber(b) : undefined));
+        if (nums.some((n) => n !== undefined)) {
+          m.rect = {
+            x: nums[0] ?? 0,
+            y: nums[1] ?? 0,
+            w: nums[2] ?? 0,
+            h: nums[3] ?? 0,
+          };
+        }
+      }
       if (shape === "path") m.path = (args[0] as any)?.value;
       if (shape === "image" && args[0]) m.sourceAsset = (args[0] as any).id;
       return { kind: "mask", value: m };
@@ -849,7 +864,11 @@ class Lower {
     // transitions
     if (key.startsWith("Transition.")) {
       const tk = key.split(".")[1].toLowerCase();
-      return { kind: "transition", value: { id: `transition://${++this.assetSeq}`, kind: tk, durationFrames: this.spanFrames(this.toNumber(args[0])) } };
+      const tr: any = { id: `transition://${++this.assetSeq}`, kind: tk, durationFrames: this.spanFrames(this.toNumber(args[0])) };
+      // Transition.slide(d, "left") / Transition.wipe(d, "up")
+      const dir = named?.get("direction") ?? args[1];
+      if (dir?.kind === "string") tr.direction = dir.value;
+      return { kind: "transition", value: tr };
     }
     if (key.startsWith("AudioEffect.")) {
       // VLS §19.5: AudioEffect is its own stackable type; vyir/1 models it as an
@@ -895,8 +914,17 @@ class Lower {
       return obj;
     }
     if (obj.kind === "track" && method === "transition") {
-      const t = args[2];
-      if (t.kind === "transition") { obj.value.transitions = obj.value.transitions ?? []; obj.value.transitions.push(t.value); }
+      // Track.transition(a, b, t) joins two clips. The endpoints were previously
+      // dropped, so the IR could not tell the runtime WHICH clips a transition
+      // applies to — unrecoverable at render time.
+      const [from, to, t] = args;
+      if (t.kind === "transition") {
+        const tr = { ...t.value };
+        if (from?.kind === "clip") tr.fromClip = from.value.id;
+        if (to?.kind === "clip") tr.toClip = to.value.id;
+        obj.value.transitions = obj.value.transitions ?? [];
+        obj.value.transitions.push(tr);
+      }
       return obj;
     }
     if (obj.kind === "track" && (method === "setVolume" || method === "mute" || method === "lock")) return obj;
@@ -925,9 +953,15 @@ class Lower {
       return { frame, value: this.strip(this.evalExpr(k.value, env)) };
     });
     const anim: AnimationIR = { property: "", keyframes, interpolation: "smooth" };
-    if (e.easing) {
-      const ev = this.evalExpr(e.easing, env);
-      if (ev.kind === "string") anim.interpolation = "bezier"; // easing enum -> bezier for M0
+    // Preserve the authored easing curve. `Easing.InOutQuad` used to collapse to
+    // interpolation:"bezier" with no bezier parameters, which is not a curve at
+    // all — the runtime then had nothing to reproduce and fell back to a default.
+    const easingName = this.easingName(e.easing);
+    if (easingName) {
+      for (const kf of anim.keyframes) kf.easing = easingName;
+      // The easing lives on the keyframes now, so don't also ask for a bezier that
+      // was never authored.
+      anim.interpolation = "linear";
     }
     return anim;
   }
@@ -961,8 +995,40 @@ class Lower {
       ],
       interpolation: "smooth",
     };
-    if (e.fields.easing) anim.interpolation = "bezier";
+    const animateEasing = this.easingName(e.fields.easing);
+    if (animateEasing) {
+      for (const kf of anim.keyframes) kf.easing = animateEasing;
+      anim.interpolation = "linear";
+    }
     return anim;
+  }
+
+  /**
+   * Map a source easing expression to the vyir/1 easing vocabulary.
+   * `Easing.InOutQuad` -> "inOutQuad"; `Easing.Linear` -> "linear".
+   * Custom cubic beziers lower to their four control points.
+   */
+  private easingName(e: Expr | undefined): string | undefined {
+    if (!e) return undefined;
+    if (e.kind === "member" && e.object.kind === "ident" && e.object.name === "Easing") {
+      const raw = e.name;
+      if (raw === "CubicBezier") return undefined;
+      const name = raw.charAt(0).toLowerCase() + raw.slice(1);
+      // Schema enum: linear, inQuad, outQuad, inOutQuad, inCubic, outCubic,
+      // inOutCubic, inOutSine, elastic, bounce, steps.
+      const schemaNames: Record<string, string> = {
+        inQuad: "inQuad", outQuad: "outQuad", inOutQuad: "inOutQuad",
+        inCubic: "inCubic", outCubic: "outCubic", inOutCubic: "inOutCubic",
+        inOutSine: "inOutSine", linear: "linear", bounce: "bounce", steps: "steps",
+        // The schema distinguishes back-curve variants, so map them one-to-one
+        // instead of collapsing them (collapsing made an "in" start look like an
+        // "out" overshoot, which is a visibly different motion).
+        inElastic: "elastic", outElastic: "elastic", elastic: "elastic",
+        inBack: "inBack", outBack: "outBack", inOutBack: "inOutBack",
+      };
+      return schemaNames[name] ?? name;
+    }
+    return undefined;
   }
 
   private toExportConfig(e: Extract<Expr, { kind: "struct" }>): ExportConfigIR {

@@ -1,12 +1,16 @@
-// `veyra validate` CLI (M0). Validates Veyra sources: parses, type-checks, lowers
-// to IR, and validates the IR against the vyir/1 schema. Exits non-zero on errors.
+// Veyra CLI.
+//
+//   veyra validate [dir]         parse, type-check, lower, schema-validate
+//   veyra render <file> [...]    render frames to PNG (M1)
+//   veyra --self-test            assert the documented diagnostics still fire
 
-import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { compile, makeLoader } from "../../compiler/src/index.ts";
-import type { Diagnostic } from "../../core/src/types.ts";
+import type { Diagnostic, VeyraIR } from "../../core/src/types.ts";
+import { exportProject, renderPng, projectDuration, loadAssets, exportFrames } from "../../runtime/src/index.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "../../..");
@@ -106,7 +110,109 @@ function runSelfTest(): number {
   return failures;
 }
 
+/** `veyra render <file> [--frame N | --out DIR] [--step N] [--from A] [--to B]` */
+async function runRender(argv: string[]): Promise<number> {
+  // Flags that consume a value; everything else that does not start with "--" is a
+  // positional argument. Without tracking consumed values, "--out out/seq" made
+  // "out/seq" look like the source file.
+  const VALUE_FLAGS = new Set(["--frame", "--out", "--step", "--from", "--to", "--pattern"]);
+  const values = new Map<string, string>();
+  const positional: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (VALUE_FLAGS.has(a)) {
+      values.set(a, argv[i + 1]);
+      i++;
+    } else if (a.startsWith("--")) {
+      values.set(a, "true");
+    } else {
+      positional.push(a);
+    }
+  }
+  const flag = (name: string) => values.get(name);
+  const file = positional[0];
+  if (!file) {
+    console.error("usage: veyra render <file.vy> [--frame N] [--out DIR] [--step N] [--from A] [--to B]");
+    return 2;
+  }
+
+  const path = resolve(ROOT, file);
+  if (!existsSync(path)) {
+    console.error(`No such file: ${path}`);
+    return 2;
+  }
+
+  const res = compile(readFileSync(path, "utf8"), path, makeLoader(ROOT));
+  const errs = res.diagnostics.filter((d) => d.severity === "error");
+  if (errs.length || !res.ir) {
+    errs.forEach((d) => printDiag(d));
+    console.error(`\nRefusing to render: ${errs.length} error(s).`);
+    return 1;
+  }
+  if (!res.schemaValid) {
+    console.error("Refusing to render: IR failed schema validation.");
+    res.schemaErrors?.slice(0, 5).forEach((m) => console.error("  " + m));
+    return 1;
+  }
+
+  const ir: VeyraIR = res.ir;
+  const duration = projectDuration(ir);
+  const res_ = ir.project.resolution;
+  console.log(`Veyra render — ${file.replace(ROOT + "/", "")}`);
+  console.log(`  ${res_.width}x${res_.height} @ ${ir.project.frameRate} fps, ${duration} frames`);
+
+  // Assets resolve relative to the .vy file, so a project is relocatable.
+  const assets = await loadAssets(ir, { baseDir: dirname(path) });
+  if (assets.loaded) console.log(`  loaded ${assets.loaded} image asset(s)`);
+  for (const u of assets.unresolved) {
+    console.log(`  asset ${u.id} unresolved (${u.reason}) — placeholder will be drawn`);
+  }
+
+  const single = flag("--frame");
+  if (single !== undefined) {
+    const frame = Number(single);
+    if (!Number.isFinite(frame)) {
+      console.error(`--frame expects a number, got "${single}"`);
+      return 2;
+    }
+    const out = flag("--out");
+    if (out) {
+      const dir = resolve(ROOT, out);
+      mkdirSync(dir, { recursive: true });
+      const outPath = join(dir, `frame_${String(frame).padStart(String(duration).length, "0")}.png`);
+      writeFileSync(outPath, renderPng(ir, frame, assets.resources));
+      console.log(`  wrote ${outPath.replace(ROOT + "/", "")}`);
+    } else {
+      const png = renderPng(ir, frame, assets.resources);
+      const outPath = resolve(ROOT, `frame_${frame}.png`);
+      writeFileSync(outPath, png);
+      console.log(`  wrote ${outPath.replace(ROOT + "/", "")} (${png.length} bytes)`);
+    }
+    return 0;
+  }
+
+  const outDir = resolve(ROOT, flag("--out") ?? "out/frames");
+  const result = exportFrames(ir, {
+    outDir,
+    resources: assets.resources,
+    from: flag("--from") ? Number(flag("--from")) : undefined,
+    to: flag("--to") ? Number(flag("--to")) : undefined,
+    step: flag("--step") ? Number(flag("--step")) : undefined,
+    onFrame: (f: number) => {
+      if (f % 30 === 0 || f === duration - 1) process.stdout.write(`  frame ${f}/${duration - 1}\r`);
+    },
+  });
+  process.stdout.write(" ".repeat(40) + "\r");
+  console.log(`  wrote ${result.files.length} PNG(s) to ${outDir.replace(ROOT + "/", "")}`);
+  console.log(`  frames ${result.frames[0] ?? "-"}..${result.frames[result.frames.length - 1] ?? "-"}`);
+  return 0;
+}
+
 const args = process.argv.slice(2);
+if (args[0] === "render") {
+  // Top-level await keeps the CLI linear; the render path needs async asset loading.
+  process.exit(await runRender(args.slice(1)));
+}
 if (args.includes("--self-test")) {
   process.exit(runSelfTest() === 0 ? 0 : 1);
 }

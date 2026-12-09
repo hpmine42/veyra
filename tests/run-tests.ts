@@ -1,4 +1,4 @@
-// Veyra M0 test suite.
+// Veyra test suite (M0 compiler + M1 renderer).
 //
 // The roadmap's M0 exit criterion is a green `veyra validate` on every example.
 // Schema validity alone is NOT enough (an empty clip source is schema-valid but
@@ -15,6 +15,7 @@ import Ajv from "ajv";
 
 import { compile, makeLoader } from "../packages/compiler/src/index.ts";
 import type { VeyraIR } from "../packages/core/src/types.ts";
+import { renderTests } from "./render-tests.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EXAMPLES = resolve(ROOT, "examples");
@@ -22,9 +23,10 @@ const EXAMPLES = resolve(ROOT, "examples");
 let passed = 0;
 const failures: string[] = [];
 
-function check(name: string, fn: () => string | void) {
+/** Supports sync and async test bodies; results are counted when they settle. */
+async function check(name: string, fn: () => string | void | Promise<string | void>) {
   try {
-    const msg = fn();
+    const msg = await fn();
     passed++;
     console.log(`  PASS  ${name}${msg ? ` — ${msg}` : ""}`);
   } catch (e: any) {
@@ -58,7 +60,17 @@ const allClips = (ir: VeyraIR): any[] => {
 // ---------------------------------------------------------------- examples ----
 console.log("\nExamples: validation");
 check(`${files.length} example files present`, () => {
-  assert(files.length === 11, `expected 11 examples, found ${files.length}`);
+  // Assert the examples that must exist rather than a fragile count, so adding a
+  // new example never needs a test edit — but deleting one still fails.
+  const required = [
+    "example01_simple.vy", "example02_cinematic.vy", "example03_documentary.vy",
+    "example04_overlap.vy", "example05_animated.vy", "example06_3d.vy",
+    "example07_audio.vy", "example08_masked.vy", "example09_library.vy",
+    "example10_export.vy", "example11_render.vy", "titles.vy",
+  ];
+  const missing = required.filter((f) => !files.includes(f));
+  assert(missing.length === 0, `missing example(s): ${missing.join(", ")}`);
+  return `${files.length} files`;
 });
 
 for (const f of files) {
@@ -323,6 +335,14 @@ check("examples embedded in VEYRA_IR_SCHEMA.json validate", () => {
   }
   return `${examples.length} document(s)`;
 });
+
+// --------------------------------------------------------------- rendering ----
+console.log("\nRendering (M1): pixels from the IR");
+for (const t of renderTests) {
+  await check(t.name.replace(/^render: /, ""), async () => {
+    await t.run();
+  });
+}
 
 // ------------------------------------------------------------------ report ----
 console.log(`\n${passed} passed, ${failures.length} failed`);

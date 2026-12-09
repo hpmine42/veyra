@@ -91,6 +91,17 @@ export interface EffectIR {
 
 export interface MaskIR {
   shape: "rect" | "ellipse" | "path" | "image";
+  /**
+   * Mask geometry in frame pixels: `Mask.rect(x, y, w, h)` / `Mask.ellipse(...)`.
+   *
+   * `x,y` is the mask CENTRE, not its top-left corner. Canonical example 8 passes
+   * `Mask.ellipse(960, 540, 200, 200)` on a 1920x1080 frame, i.e. the frame centre,
+   * which only makes sense as a centre. The field keeps its name for wire
+   * compatibility; the semantics are documented here and in VLS §7.1.
+   *
+   * When absent the mask is the full frame.
+   */
+  rect?: { x: number; y: number; w: number; h: number };
   path?: string;
   invert?: boolean;
   feather?: number;
@@ -120,6 +131,10 @@ export interface TransitionIR {
   durationFrames: number;
   direction?: "left" | "right" | "up" | "down" | "center";
   params?: Record<string, unknown>;
+  /** Outgoing clip id (Track.transition(a, b, t)). */
+  fromClip?: string;
+  /** Incoming clip id (Track.transition(a, b, t)). */
+  toClip?: string;
 }
 
 export interface TrackIR {

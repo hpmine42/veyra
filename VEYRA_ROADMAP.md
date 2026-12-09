@@ -135,10 +135,10 @@ times were clamped to >= 1 (off-by-one) and evaluated in an empty scope;
 | 3 | Semantic + type checker + diagnostics | 0 | 2 |
 | 4 | Lowerer → `vyir/1` + schema validation | 0 | 3 |
 | 5 | ✅ `veyra validate` CLI green on all examples | 0 | 4 |
-| 6 | WebGL2 backend (fallback-first, simpler) | 1 | 5 |
-| 7 | Render graph: layers, masks, blend, composite | 1 | 6 |
-| 8 | Animation + easing interpreter | 1 | 7 |
-| 9 | Essential effects + transitions | 1 | 7 |
+| 6 | ✅ CPU 2D backend (canvas) — WebGL2 deferred, see §M1 result | 1 | 5 |
+| 7 | ✅ Render graph: layers, masks, blend, composite | 1 | 6 |
+| 8 | ✅ Animation + easing interpreter | 1 | 7 |
+| 9 | ✅ Essential effects + transitions | 1 | 7 |
 | 10 | Web Audio mix + export (WebCodecs/MediaRecorder) | 1 | 7 |
 | 11 | Veyra Studio (Monaco + panels + preview) | 1 | 6–10 |
 | 12 | Golden-image CI + determinism gate | 1 | 10 |
@@ -157,5 +157,47 @@ rendering a single frame**, de-risking the spec's internal consistency (the
 MVP's biggest unknown) before any GPU work begins. It is the highest-leverage
 first step and directly exercises every VLS chapter 2–13.
 
-Only after M0 is green do we start the runtime (Milestone M1: WebGL2 "hello
-layer" — a solid color + text rendering one frame).
+Only after M0 is green do we start the runtime (Milestone M1: "hello layer" — a
+solid color + text rendering one frame).
+
+---
+
+## Milestone M1 result — the runtime actually draws (DONE)
+
+**Status: MET.** `veyra render` turns a `.vy` file into PNG frames; the runtime
+draws real pixels, not placeholders.
+
+What landed:
+
+| Area | Implementation | File |
+|---|---|---|
+| Backend | CPU raster via `@napi-rs/canvas` (Skia). Deterministic, no GPU, no display | `packages/runtime/src/export.ts` |
+| Frame clock | Composition timeline, sequence concatenation, absolute→local frame mapping | `compositor.ts` |
+| Layers | Solid, Text (multi-line, alignment), Shape (rect/circle/ellipse/polygon + fill/stroke/gradient), Image (contain/cover), Scene3D (software projection), Null | `layers.ts` |
+| Animation | Easing table (linear, quad/cubic, back, sine, elastic, bounce, steps), keyframe sampling, per-keyframe easing, procedural `RuntimeExpr` (`sin`, `cos`, `clamp`, …) | `animation.ts` |
+| Colour | hex / rgb(a) / hsl(a) → RGBA, CSS with 3-decimal alpha for byte-stability | `color.ts` |
+| Masks | rect / ellipse with centre geometry, feather (rounded rect), invert (even-odd) | `compositor.ts` |
+| Transitions | cut, fade, dissolve, wipe, slide, zoom — all as a pure `transitionState()` | `compositor.ts` |
+| Effects | noise (deterministic LCG), glow, colour-correct/grade, chromatic aberration | `layers.ts` |
+| CLI | `veyra render <file> --frame N --out DIR`, or a whole range with `--step` | `packages/cli` |
+
+**Why CPU and not WebGL2?** The roadmap assumed a browser backend. For a
+headless, testable, byte-deterministic milestone a CPU rasteriser is strictly
+better: no display, no driver variance, and `png(md5)` can be asserted in CI.
+The IR is backend-neutral, so a WebGL2/WebGPU backend can replace `layers.ts`
+without touching the compiler.
+
+Known gaps, stated rather than hidden:
+
+- 3D is an **approximation**: geometry ids (`geometry://sphere`) carry no radius in
+  `vyir/1`, so the renderer uses unit-ish dimensions and projects bounding shapes.
+  Real meshes need IR + a depth-buffered backend.
+- `Mask.path` / `Mask.image` are parsed and lowered but not rendered (no path/
+  luminance pass in canvas 2D).
+- Blur, sharpen, distortion, motion blur and custom effects are intentionally
+  no-ops: canvas 2D cannot express them, and faking blur would be worse than
+  admitting the gap.
+- Video clips draw their poster/first frame through the image path; decoding real
+  video needs ffmpeg (M2).
+- Image assets are not resolved from disk yet — a missing asset draws the
+  documented red placeholder, which is why the examples render with placeholders.

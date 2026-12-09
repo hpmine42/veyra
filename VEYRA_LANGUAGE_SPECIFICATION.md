@@ -508,6 +508,12 @@ interpreter; see §14.6.)
 - **Typography:** `Font { family, size, weight, style, spacing }` + `TextLayer`.
 - **Images:** `ImageLayer` with `fit ∈ {cover, contain, fill, none}`.
 - **Masks:** `Mask.rect/ellipse/path/image` with `invert`, `feather`.
+  Geometry is `(x, y, w, h)` where **`x, y` is the mask centre** in frame pixels and
+  `w, h` its size — `Mask.ellipse(960, 540, 200, 200)` masks a 200 px circle in the
+  middle of a 1920×1080 frame. A mask without geometry covers the whole frame.
+  `Mask.feather` narrows the same mask rather than replacing it; the feather radius
+  is approximated with a rounded rectangle / soft ellipse edge. `path` and `image`
+  masks are specified but not yet implemented by the M1 runtime (§20).
 - **Compositing:** `blendMode` per clip + `opacity` + `anchor`.
 - **Blending modes:** `normal, add, multiply, screen, overlay, difference,
   lighten, darken`.

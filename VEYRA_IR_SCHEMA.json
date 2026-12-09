@@ -672,6 +672,9 @@
             "inCubic",
             "outCubic",
             "inOutCubic",
+            "inBack",
+            "outBack",
+            "inOutBack",
             "inOutSine",
             "elastic",
             "bounce",
@@ -753,6 +756,33 @@
             "path",
             "image"
           ]
+        },
+        "rect": {
+          "type": "object",
+          "description": "Mask geometry in frame pixels (Mask.rect/ellipse). Omit for the full frame.",
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h"
+          ],
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "h": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
         },
         "path": {
           "type": "string",
@@ -874,6 +904,16 @@
         "params": {
           "type": "object",
           "additionalProperties": true
+        },
+        "fromClip": {
+          "type": "string",
+          "pattern": "^clip://",
+          "description": "Outgoing clip of the transition."
+        },
+        "toClip": {
+          "type": "string",
+          "pattern": "^clip://",
+          "description": "Incoming clip of the transition."
         }
       }
     },
