@@ -378,7 +378,6 @@ input[type="range"] {
   z-index: 40;
   pointer-events: none;
 }
-.toast[hidden] { display: none; }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 /* -------------------------------------------------------------- responsive -- */
@@ -409,7 +408,6 @@ input[type="range"] {
   padding: 5px;
   box-shadow: 0 22px 44px -22px rgba(0, 0, 0, .95);
 }
-.export-menu[hidden] { display: none; }
 
 .export-menu button {
   display: block;
@@ -428,6 +426,16 @@ input[type="range"] {
 .export-menu span { font-weight: 560; }
 
 /* ---------------------------------------------------------------- progress -- */
+/* A `display` declaration on a class beats the UA stylesheet's `[hidden]{display:none}`
+   — author styles sit in a later cascade layer and win regardless of specificity.
+   Because this file sets `display` on many components, the attribute silently stopped
+   working: the progress overlay ("Recording") showed on every page load, and the same
+   trap was waiting for every element added later. One rule, placed before the
+   components, closes it for all of them. */
+[hidden] {
+  display: none !important;
+}
+
 .progress-overlay {
   position: fixed;
   inset: 0;
