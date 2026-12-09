@@ -169,6 +169,44 @@ composition Main() {
     console.log(`        ${assets.length} asset → one upload control`);
   });
 
+  await check("hidden elements stay hidden despite their display rules", async () => {
+    // Regression test for a real bug: `.progress-overlay { display: grid }` is an
+    // author declaration, so it beats the UA stylesheet's `[hidden] { display: none }`.
+    // The progress overlay therefore rendered on every page load, permanently showing
+    // its default title "Recording". `.empty` and `.assets` had the same defect.
+    //
+    // The fix is a single `[hidden] { display: none !important }` rule. Assert on the
+    // source of that rule rather than on a rendering, because no CSS engine runs here.
+    const { readFileSync } = await import("node:fs");
+    // Strip comments first: the rule's own explanation mentions `[hidden]{display:none}`,
+    // and matching that text instead of the declaration would make this test lie.
+    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "");
+
+    const hideRule = css.match(/\[hidden\]\s*\{[^}]*\}/)?.[0] ?? "";
+    if (!/display\s*:\s*none/.test(hideRule)) {
+      throw new Error("styles.css has no [hidden] display:none rule");
+    }
+    if (!/!important/.test(hideRule)) {
+      throw new Error("[hidden] rule must use !important — author `display` declarations win otherwise");
+    }
+
+    // Every element the page hides with the attribute must be covered by that rule,
+    // and no per-element patch should be needed.
+    const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const hiddenIds = [...html.matchAll(/id="([^"]+)"[^>]*\shidden(?=[\s>])/g)].map((m) => m[1]);
+    if (hiddenIds.length < 3) throw new Error(`expected several hidden elements, found ${hiddenIds.length}`);
+
+    // The bug specifically hits classes with a display declaration.
+    for (const cls of ["progress-overlay", "empty", "assets"]) {
+      const rule = css.match(new RegExp(`\\.${cls}\\s*\\{[^}]*\\}`))?.[0] ?? "";
+      if (!/display\s*:/.test(rule)) continue;
+      if (!/!important/.test(hideRule)) throw new Error(`.${cls} sets display but [hidden] is not !important`);
+    }
+
+    console.log(`        ${hiddenIds.join(", ")} are hidden by one rule`);
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   console.log("\nNot covered here (needs a real browser): Monaco rendering, worker boot, layout.");
   if (fail) process.exit(1);
