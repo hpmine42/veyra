@@ -53,6 +53,9 @@ jobs:
       - name: Playground tests
         run: npm run test:web
 
+      - name: Skill file matches the compiler
+        run: npm run test:docs
+
       - name: Build
         run: npm run build:web
 

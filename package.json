@@ -19,7 +19,8 @@
     "dev:web": "vite",
     "preview:web": "vite preview",
     "test:web": "tsx web/test/playground.test.ts",
-    "test:docs": "tsx tests/skill-doc.test.ts"
+    "test:docs": "tsx tests/skill-doc.test.ts",
+    "verify:install": "node scripts/verify-install.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

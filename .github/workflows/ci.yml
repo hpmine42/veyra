@@ -27,6 +27,11 @@ jobs:
           node-version: 22
           cache: npm
 
+      # A separate job step so a dependency conflict is named as such instead of
+      # looking like a broken test.
+      - name: Verify the lockfile resolves cleanly
+        run: npm run verify:install
+
       - name: Install
         run: npm ci
 
@@ -47,6 +52,9 @@ jobs:
 
       - name: Playground logic tests
         run: npm run test:web
+
+      - name: Skill file matches the compiler
+        run: npm run test:docs
 
   build:
     name: Playground build
