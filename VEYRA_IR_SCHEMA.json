@@ -1,0 +1,1344 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://veyra.dev/ir/vyir-1.schema.json",
+  "title": "Veyra Intermediate Representation",
+  "description": "Versioned JSON Intermediate Representation for the Veyra language. Every construct expressible in Veyra source (MVP) lowers to this schema. IR version is identified by the top-level 'vyir' member. See VEYRA_LANGUAGE_SPECIFICATION.md Chapter 13 for migration rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "vyir",
+    "meta",
+    "project"
+  ],
+  "properties": {
+    "vyir": {
+      "const": 1,
+      "description": "IR schema major version. Incremented only on breaking changes. Backward-compatible additions use the 'meta.languageVersion' SemVer string."
+    },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "languageVersion"
+      ],
+      "properties": {
+        "languageVersion": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "description": "Veyra language SemVer that produced this IR."
+        },
+        "generator": {
+          "type": "string",
+          "description": "Compiler/tool identifier and version, e.g. 'veyra-compiler/0.1.0'."
+        },
+        "created": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "seed": {
+          "type": "integer",
+          "description": "Deterministic RNG seed for reproducible procedural content."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Diagnostic"
+          }
+        }
+      }
+    },
+    "project": {
+      "$ref": "#/definitions/Project"
+    },
+    "compositions": {
+      "type": "object",
+      "description": "Map of composition id -> Composition node. Keyed by the id used in project.main and cross-references.",
+      "additionalProperties": {
+        "$ref": "#/definitions/Composition"
+      }
+    },
+    "assets": {
+      "type": "object",
+      "description": "Map of asset id -> Asset node, referenced by clips and 3D materials.",
+      "additionalProperties": {
+        "$ref": "#/definitions/Asset"
+      }
+    },
+    "export": {
+      "$ref": "#/definitions/ExportConfig"
+    }
+  },
+  "definitions": {
+    "Diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "severity",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Stable machine-readable code, e.g. 'TYPE_MISMATCH'."
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "span": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "startLine",
+            "startCol",
+            "endLine",
+            "endCol"
+          ],
+          "properties": {
+            "startLine": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "startCol": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "endLine": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "endCol": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "file": {
+              "type": "string"
+            }
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "suggestedFix": {
+          "type": "string",
+          "description": "Optional AI-actionable correction."
+        }
+      }
+    },
+    "Project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "resolution",
+        "frameRate",
+        "main"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "resolution": {
+          "$ref": "#/definitions/Resolution"
+        },
+        "frameRate": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Frames per second (rational allowed as number)."
+        },
+        "durationFrames": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total project length in frames; derived if absent."
+        },
+        "colorSpace": {
+          "type": "string",
+          "enum": [
+            "srgb",
+            "linear-srgb",
+            "rec709",
+            "rec2020",
+            "p3",
+            "acescg"
+          ],
+          "default": "srgb"
+        },
+        "sampleRate": {
+          "type": "integer",
+          "enum": [
+            8000,
+            16000,
+            22050,
+            44100,
+            48000,
+            96000
+          ],
+          "default": 48000
+        },
+        "audioChannels": {
+          "type": "integer",
+          "enum": [
+            1,
+            2,
+            6,
+            8
+          ],
+          "default": 2
+        },
+        "main": {
+          "type": "string",
+          "description": "Composition id rendered as the project output."
+        },
+        "backgroundColor": {
+          "$ref": "#/definitions/Color"
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Free-form render settings bag reserved for future use."
+        },
+        "fragment": {
+          "type": "boolean",
+          "default": false,
+          "description": "True when the document is a library/snippet rather than a renderable project (e.g. VEYRA_EXAMPLES Example 10 omits the project block). A host project must complete it before rendering."
+        }
+      }
+    },
+    "Resolution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ],
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pixelAspectRatio": {
+          "type": "number",
+          "minimum": 0.0001,
+          "default": 1.0
+        }
+      }
+    },
+    "Color": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "space",
+        "value"
+      ],
+      "properties": {
+        "space": {
+          "type": "string",
+          "enum": [
+            "rgba",
+            "hsla",
+            "hex"
+          ],
+          "default": "rgba"
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 4,
+              "description": "RGB(A) floats in 0..1."
+            },
+            {
+              "type": "string",
+              "pattern": "^#?[0-9a-fA-F]{6,8}$",
+              "description": "Hex string when space is 'hex'."
+            }
+          ]
+        }
+      }
+    },
+    "Composition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^composition://"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "timeline",
+            "sequence",
+            "scene3d",
+            "nested"
+          ]
+        },
+        "timeline": {
+          "$ref": "#/definitions/Timeline"
+        },
+        "sequence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Composition ids concatenated in order (kind=sequence)."
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Parameter"
+          }
+        }
+      }
+    },
+    "Parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "default": {}
+      }
+    },
+    "Timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "frameRate",
+        "tracks"
+      ],
+      "properties": {
+        "frameRate": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "durationFrames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Track"
+          }
+        },
+        "markers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Marker"
+          }
+        }
+      }
+    },
+    "Track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^track://"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "video",
+            "audio",
+            "text",
+            "overlay",
+            "subtitle",
+            "shape",
+            "graphics",
+            "camera",
+            "effect"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "muted": {
+          "type": "boolean",
+          "default": false
+        },
+        "locked": {
+          "type": "boolean",
+          "default": false
+        },
+        "volume": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1.0
+        },
+        "clips": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Clip"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Transition"
+          }
+        }
+      }
+    },
+    "Marker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "frame",
+        "label"
+      ],
+      "properties": {
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "label": {
+          "type": "string"
+        },
+        "color": {
+          "$ref": "#/definitions/Color"
+        }
+      }
+    },
+    "Clip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "startFrame",
+        "durationFrames"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^clip://"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "solid",
+            "image",
+            "video",
+            "text",
+            "shape",
+            "audio",
+            "graphics",
+            "scene3d",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "startFrame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "durationFrames": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "inPointFrame": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Source trim offset in frames."
+        },
+        "speed": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 1.0,
+          "description": "Playback rate; 1.0 = normal, 2.0 = double speed."
+        },
+        "transform": {
+          "$ref": "#/definitions/Transform"
+        },
+        "source": {
+          "type": "object",
+          "description": "Type-specific source descriptor (asset ref, text, geometry, ...)."
+        },
+        "animations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Animation"
+          }
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Effect"
+          }
+        },
+        "mask": {
+          "$ref": "#/definitions/Mask"
+        },
+        "blendMode": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "add",
+            "multiply",
+            "screen",
+            "overlay",
+            "difference",
+            "lighten",
+            "darken"
+          ],
+          "default": "normal"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1.0
+        }
+      }
+    },
+    "Transform": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 3
+        },
+        "anchor": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 3
+        },
+        "scale": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Rotation in radians (2D) or Euler/Z in 3D."
+        },
+        "rotation3": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Euler angles (x,y,z) radians for 3D."
+        },
+        "quaternion": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "Animation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "property",
+        "keyframes"
+      ],
+      "properties": {
+        "property": {
+          "type": "string",
+          "description": "Dotted path targeting an animatable property, e.g. 'transform.opacity'."
+        },
+        "keyframes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Keyframe"
+          },
+          "minItems": 1
+        },
+        "interpolation": {
+          "type": "string",
+          "enum": [
+            "linear",
+            "step",
+            "smooth",
+            "bezier"
+          ],
+          "default": "smooth"
+        },
+        "bezier": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "[x1,y1,x2,y2] when interpolation=bezier."
+        },
+        "loop": {
+          "type": "string",
+          "enum": [
+            "none",
+            "repeat",
+            "pingpong"
+          ],
+          "default": "none"
+        },
+        "expression": {
+          "$ref": "#/definitions/RuntimeExpr",
+          "description": "Procedural animation source (VLS \u00a76.6). When present the runtime evaluates this expression per frame instead of interpolating keyframes."
+        }
+      }
+    },
+    "Keyframe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "frame",
+        "value"
+      ],
+      "properties": {
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "value": {
+          "description": "Literal value, or a RuntimeExpr for procedural keyframes."
+        },
+        "easing": {
+          "type": "string",
+          "enum": [
+            "linear",
+            "inQuad",
+            "outQuad",
+            "inOutQuad",
+            "inCubic",
+            "outCubic",
+            "inOutCubic",
+            "inOutSine",
+            "elastic",
+            "bounce",
+            "steps"
+          ],
+          "default": "linear"
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Step count when easing=steps."
+        }
+      }
+    },
+    "Effect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^effect://"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "blur",
+            "glow",
+            "sharpen",
+            "noise",
+            "chromaticAberration",
+            "colorCorrect",
+            "colorGrade",
+            "distortion",
+            "motionBlur",
+            "custom",
+            "reverb",
+            "eq",
+            "compressor",
+            "fade"
+          ]
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Effect-specific parameter bag."
+        },
+        "order": {
+          "type": "integer",
+          "description": "Stacking order within the clip (lower = applied first)."
+        },
+        "audio": {
+          "type": "boolean",
+          "default": false,
+          "description": "True for veyra.audio effects (VLS \u00a79.2, \u00a719.5). Audio effects share this node and are ordered within the clip's effect stack."
+        }
+      },
+      "description": "An effect node. `audio: true` marks veyra.audio effects (reverb/eq/compressor/fade, VLS \u00a719.5); all other kinds are video effects (VLS \u00a710)."
+    },
+    "Mask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shape"
+      ],
+      "properties": {
+        "shape": {
+          "type": "string",
+          "enum": [
+            "rect",
+            "ellipse",
+            "path",
+            "image"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "description": "SVG path data when shape=path."
+        },
+        "invert": {
+          "type": "boolean",
+          "default": false
+        },
+        "feather": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Feather radius in pixels."
+        },
+        "sourceAsset": {
+          "type": "string",
+          "description": "Asset id when shape=image."
+        }
+      }
+    },
+    "Asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "uri"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^asset://"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "video",
+            "image",
+            "audio",
+            "font",
+            "model",
+            "texture"
+          ]
+        },
+        "uri": {
+          "type": "string",
+          "description": "Resolved, sandbox-validated URI (https:, blob:, data:image within policy, or asset://). Local file: access is denied by default."
+        },
+        "mimeType": {
+          "type": "string"
+        },
+        "durationFrames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resolution": {
+          "$ref": "#/definitions/Resolution"
+        },
+        "frameRate": {
+          "type": "number"
+        },
+        "sampleRate": {
+          "type": "integer"
+        },
+        "channels": {
+          "type": "integer"
+        },
+        "checksum": {
+          "type": "string",
+          "description": "SHA-256 for cache validation and determinism."
+        },
+        "missing": {
+          "type": "boolean",
+          "default": false,
+          "description": "True when the asset failed validation/sandbox; renderer substitutes a placeholder."
+        }
+      }
+    },
+    "Transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "durationFrames"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^transition://"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "cut",
+            "fade",
+            "dissolve",
+            "wipe",
+            "slide",
+            "zoom",
+            "custom"
+          ]
+        },
+        "durationFrames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right",
+            "up",
+            "down",
+            "center"
+          ],
+          "default": "center"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "Scene3D": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "camera"
+      ],
+      "properties": {
+        "camera": {
+          "$ref": "#/definitions/Camera"
+        },
+        "lights": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Light"
+          }
+        },
+        "meshes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Mesh"
+          }
+        },
+        "background": {
+          "$ref": "#/definitions/Color"
+        },
+        "animations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Animation"
+          }
+        }
+      }
+    },
+    "Camera": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "lookAt": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "fov": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 179,
+          "description": "Vertical field of view in degrees."
+        },
+        "near": {
+          "type": "number",
+          "minimum": 0.0001,
+          "default": 0.1
+        },
+        "far": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 1000
+        },
+        "animations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Animation"
+          },
+          "description": "Animations bound to camera properties (e.g. position, lookAt)."
+        }
+      }
+    },
+    "Light": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "ambient",
+            "directional",
+            "point",
+            "spot"
+          ]
+        },
+        "color": {
+          "$ref": "#/definitions/Color"
+        },
+        "intensity": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1.0
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      }
+    },
+    "Mesh": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "geometry",
+        "material"
+      ],
+      "properties": {
+        "geometry": {
+          "type": "string",
+          "description": "Built-in geometry id or asset id."
+        },
+        "material": {
+          "$ref": "#/definitions/Material"
+        },
+        "transform": {
+          "$ref": "#/definitions/Transform"
+        }
+      }
+    },
+    "Material": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "emissive",
+            "unlit",
+            "physical"
+          ],
+          "default": "standard"
+        },
+        "color": {
+          "$ref": "#/definitions/Color"
+        },
+        "roughness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.5
+        },
+        "metalness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.0
+        },
+        "texture": {
+          "type": "string",
+          "description": "Asset id of a texture map."
+        }
+      }
+    },
+    "ExportConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format"
+      ],
+      "properties": {
+        "format": {
+          "type": "string",
+          "enum": [
+            "mp4",
+            "webm",
+            "png-sequence",
+            "jpeg-sequence",
+            "wav",
+            "mp3",
+            "prores"
+          ]
+        },
+        "videoCodec": {
+          "type": "string",
+          "enum": [
+            "h264",
+            "hevc",
+            "vp9",
+            "av1",
+            "prores"
+          ],
+          "description": "Ignored for audio-only formats."
+        },
+        "audioCodec": {
+          "type": "string",
+          "enum": [
+            "aac",
+            "opus",
+            "pcm"
+          ],
+          "description": "Ignored for image sequences."
+        },
+        "resolution": {
+          "$ref": "#/definitions/Resolution"
+        },
+        "frameRate": {
+          "type": "number"
+        },
+        "bitrate": {
+          "type": "string",
+          "description": "e.g. '8 Mbps'. Parsed with byteRateLit semantics."
+        },
+        "quality": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "destination": {
+          "type": "string",
+          "description": "Output URI; browser download or object store per security policy."
+        },
+        "rangeFrames": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[start, end) frame range."
+        },
+        "progress": {
+          "type": "boolean",
+          "default": true
+        },
+        "cancelable": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "RuntimeExpr": {
+      "type": "object",
+      "description": "Sandboxed, deterministic per-frame expression (VLS \u00a76.6, \u00a714.7). Evaluated by the runtime expression interpreter, never constant-folded at compile time (e.g. time()-driven procedural animation).",
+      "required": [
+        "op"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "num",
+            "time",
+            "vec",
+            "var",
+            "unary",
+            "binary",
+            "call"
+          ],
+          "description": "AST node kind of the bounded expression."
+        },
+        "value": {
+          "type": "number",
+          "description": "op=num: literal value (Duration values are seconds)."
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RuntimeExpr"
+          },
+          "description": "op=vec: component expressions."
+        },
+        "name": {
+          "type": "string",
+          "description": "op=var|call: variable or function name (time, sin, cos, ...)."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RuntimeExpr"
+          },
+          "description": "op=unary|binary|call: operand expressions."
+        },
+        "target": {
+          "type": "string",
+          "description": "op=vec: optional target property (x, y, z, w)."
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "vyir": 1,
+      "meta": {
+        "languageVersion": "0.1.0",
+        "generator": "veyra-compiler/0.1.0",
+        "created": "2026-12-09T10:00:00Z",
+        "seed": 1337
+      },
+      "project": {
+        "name": "HelloVeyra",
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "frameRate": 30,
+        "durationFrames": 300,
+        "colorSpace": "srgb",
+        "sampleRate": 48000,
+        "audioChannels": 2,
+        "main": "composition://main",
+        "backgroundColor": {
+          "space": "rgba",
+          "value": [
+            0.05,
+            0.07,
+            0.12,
+            1.0
+          ]
+        }
+      },
+      "compositions": {
+        "composition://main": {
+          "id": "composition://main",
+          "name": "Main",
+          "kind": "timeline",
+          "timeline": {
+            "frameRate": 30,
+            "durationFrames": 300,
+            "tracks": [
+              {
+                "id": "track://base",
+                "kind": "video",
+                "name": "base",
+                "clips": [
+                  {
+                    "id": "clip://bg",
+                    "type": "solid",
+                    "name": "background",
+                    "startFrame": 0,
+                    "durationFrames": 300,
+                    "transform": {
+                      "position": [
+                        960,
+                        540
+                      ],
+                      "anchor": [
+                        0,
+                        0
+                      ],
+                      "scale": [
+                        1,
+                        1
+                      ],
+                      "rotation": 0,
+                      "opacity": 1
+                    },
+                    "source": {
+                      "color": {
+                        "space": "rgba",
+                        "value": [
+                          0.05,
+                          0.07,
+                          0.12,
+                          1.0
+                        ]
+                      }
+                    },
+                    "animations": [],
+                    "effects": [],
+                    "blendMode": "normal",
+                    "opacity": 1.0
+                  },
+                  {
+                    "id": "clip://title",
+                    "type": "text",
+                    "name": "title",
+                    "startFrame": 30,
+                    "durationFrames": 120,
+                    "transform": {
+                      "position": [
+                        960,
+                        540
+                      ],
+                      "anchor": [
+                        0,
+                        0
+                      ],
+                      "scale": [
+                        1,
+                        1
+                      ],
+                      "rotation": 0,
+                      "opacity": 1
+                    },
+                    "source": {
+                      "content": "Hello, Veyra",
+                      "font": {
+                        "family": "Inter",
+                        "size": 96,
+                        "weight": 700
+                      },
+                      "color": {
+                        "space": "rgba",
+                        "value": [
+                          1,
+                          1,
+                          1,
+                          1
+                        ]
+                      },
+                      "alignment": "center"
+                    },
+                    "animations": [
+                      {
+                        "property": "transform.opacity",
+                        "keyframes": [
+                          {
+                            "frame": 30,
+                            "value": 0,
+                            "easing": "linear"
+                          },
+                          {
+                            "frame": 60,
+                            "value": 1,
+                            "easing": "linear"
+                          }
+                        ],
+                        "interpolation": "linear"
+                      }
+                    ],
+                    "effects": [],
+                    "blendMode": "normal",
+                    "opacity": 1.0
+                  }
+                ],
+                "transitions": []
+              }
+            ]
+          }
+        }
+      },
+      "assets": {},
+      "export": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac",
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "frameRate": 30,
+        "bitrate": "8 Mbps",
+        "quality": 85,
+        "destination": "download://hello-veyra.mp4",
+        "progress": true,
+        "cancelable": true
+      }
+    }
+  ]
+}

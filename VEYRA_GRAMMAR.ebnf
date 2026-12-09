@@ -1,0 +1,273 @@
+(* ============================================================================
+   Veyra Language Grammar (EBNF)
+   ----------------------------------------------------------------------------
+   Language version : 0.1.0
+   IR schema version: vyir/1
+   Status           : MVP baseline (normative)
+   ----------------------------------------------------------------------------
+   This grammar is the single source of truth for the Veyra surface syntax.
+   The Veyra Language Specification (VLS), the IR schema, the examples, and the
+   compiler front-end MUST all conform to it. Video-specific constructs
+   (clips, tracks, layers, effects, cameras, ...) are NOT special syntax: they
+   are ordinary library types constructed with the object-literal and call
+   syntax defined here, so the grammar stays small and fully deterministic.
+   ============================================================================ *)
+
+(* =========================== 1. LEXICAL RULES ============================== *)
+(* Informative: the lexer is defined here for clarity; the syntactic rules
+   below consume the resulting token stream. *)
+
+letter        = "A" .. "Z" | "a" .. "z" | "_" ;
+digit         = "0" .. "9" ;
+hexDigit      = digit | "A" .. "F" | "a" .. "f" ;
+
+identifier    = letter , { letter | digit } ;          (* no unicode keywords in MVP *)
+qualifiedName = identifier , { "." , identifier } ;
+
+intLiteral    = digit , { digit } ;
+floatLiteral  = intLiteral , "." , digit , { digit }
+              | intLiteral , "." , digit , { digit } , exponent
+              | intLiteral , exponent ;
+exponent      = ( "e" | "E" ) , [ "+" | "-" ] , digit , { digit } ;
+
+(* Unit-suffixed numeric literals are lexed as a SINGLE token. *)
+durationLit   = ( floatLiteral | intLiteral ) , ( "s" | "ms" | "min" | "h" ) ;
+rateLit       = ( floatLiteral | intLiteral ) , ( "fps" | "Hz" | "kHz" ) ;
+angleLit      = ( floatLiteral | intLiteral ) , ( "deg" | "rad" ) ;
+resolutionLit = intLiteral , "x" , intLiteral ;
+byteRateLit   = ( floatLiteral | intLiteral ) , ( "bps" | "kbps" | "Mbps" | "Gbps" ) ;
+
+(* Strings: double-quoted, with C-style escapes. Raw strings r"..." are literal. *)
+stringLiteral = '"' , { stringChar | escape } , '"' ;
+stringChar    = ? any unicode code point except '"' and U+000A/U+000D ? ;
+escape        = "\\" ( '"' | "\\" | "n" | "t" | "r" | "0" | "u" , hexDigit , hexDigit , hexDigit , hexDigit ) ;
+rawString     = "r" , '"' , { ? any code point except '"' ? } , '"' ;
+
+boolLiteral   = "true" | "false" ;
+nullLiteral   = "null" ;
+
+(* Comments: line and block. Block comments do not nest in MVP. *)
+lineComment   = "//" , { ? any code point except newline ? } ;
+blockComment  = "/*" , { ? any code point ? "-" "*/" } , "*/" ;
+
+(* ============================ 2. KEYWORDS ================================== *)
+(* These identifiers are reserved and may not be used as user names. *)
+keyword       = "import" | "export" | "as" | "from" | "const" | "let" | "fn"
+              | "return" | "if" | "else" | "for" | "in" | "while" | "break"
+              | "continue" | "match" | "struct" | "enum" | "type" | "project"
+              | "composition" | "true" | "false" | "null" | "this" ;
+
+(* ============================ 3. PROGRAM =================================== *)
+program       = { topLevelDecl } ;
+
+topLevelDecl  = importDecl
+              | exportDecl
+              | constDecl
+              | letDecl
+              | fnDecl
+              | typeDecl
+              | structDecl
+              | enumDecl
+              | projectDecl
+              | compositionDecl ;
+
+(* ============================ 4. MODULES ================================== *)
+importDecl    = "import" , ( importList , "from" , stringLiteral
+                           | qualifiedName , [ "as" , identifier ] ) , ";" ;
+importList    = "{" , identifier , { "," , identifier } , "}" ;
+
+exportDecl    = "export" , ( fnDecl | constDecl | letDecl | typeDecl
+                           | structDecl | enumDecl | compositionDecl ) ;
+
+(* ============================ 5. DECLARATIONS ============================= *)
+constDecl     = "const" , identifier , [ ":" , typeExpr ] , "=" , expression , ";" ;
+letDecl       = "let"   , identifier , [ ":" , typeExpr ] , [ "=" , expression ] , ";" ;
+
+fnDecl        = "fn" , identifier , "(" , [ paramList ] , ")" ,
+                [ ":" , typeExpr ] , block ;
+paramList     = param , { "," , param } ;
+param         = identifier , ":" , typeExpr , [ "=" , expression ] ;  (* default value *)
+
+typeDecl      = "type" , identifier , "=" , typeExpr , ";" ;          (* alias *)
+structDecl    = "struct" , identifier , "{" , { fieldDecl } , "}" ;
+fieldDecl     = identifier , ":" , typeExpr , ";" ;
+enumDecl      = "enum" , identifier , "{" , enumMember , { "," , enumMember } , "}" ;
+enumMember    = identifier , [ "=" , ( intLiteral | stringLiteral ) ] ;
+
+(* Project: global render settings + entry composition(s). *)
+projectDecl   = "project" , identifier , "{" , { projectSetting } , "}" ;
+projectSetting= identifier , ":" , expression , ";" ;                 (* e.g. resolution: 1920 x 1080 *)
+
+(* Composition: a reusable, parameterised timeline template that returns a
+   Timeline (or Sequence). The project's `main` setting references one. *)
+compositionDecl = "composition" , identifier , [ "(" , paramList , ")" ] , block ;
+
+(* ============================ 6. STATEMENTS =============================== *)
+block         = "{" , { statement } , "}" ;
+
+statement     = block
+              | constDecl
+              | letDecl
+              | ifStmt
+              | forStmt
+              | whileStmt
+              | returnStmt
+              | breakStmt
+              | continueStmt
+              | matchStmt
+              | expressionStmt
+              | assignmentStmt ;
+
+ifStmt        = "if" , "(" , expression , ")" , statement
+              , [ "else" , statement ] ;
+
+forStmt       = "for" , "(" , forHead , ")" , statement ;
+forHead       = forIterator | forCStyle ;
+forIterator   = identifier , "in" , expression ;                     (* range / iterable *)
+forCStyle     = [ expressionStmt ] , ";" , [ expression ] , ";" , [ expressionStmt ] ;
+
+whileStmt     = "while" , "(" , expression , ")" , statement ;
+
+returnStmt    = "return" , [ expression ] , ";" ;
+breakStmt     = "break" , ";" ;
+continueStmt  = "continue" , ";" ;
+
+matchStmt     = "match" , "(" , expression , ")" , "{"
+              , { matchArm } , "}" ;
+matchArm      = pattern , "=>" , statement ;
+pattern       = "default" | expression ;
+
+expressionStmt= expression , ";" ;
+assignmentStmt= assignTarget , assignOp , expression , ";" ;
+assignTarget  = expression ;                                          (* lvalue: var / member / index *)
+assignOp      = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
+
+(* ============================ 7. EXPRESSIONS ============================== *)
+(* Precedence (lowest to highest):
+     assignment (statement-level only)
+     ternary  ? :
+     logical OR  ||
+     logical AND &&
+     equality == !=
+     relational < > <= >=
+     additive + -
+     multiplicative * / %
+     unary    - ! +
+     postfix  call member index
+     primary *)
+
+expression    = ternaryExpr ;
+ternaryExpr   = logicalOr , [ "?" , expression , ":" , expression ] ;
+logicalOr     = logicalAnd , { "||" , logicalAnd } ;
+logicalAnd    = equality , { "&&" , equality } ;
+equality      = relational , { ( "==" | "!=" ) , relational } ;
+relational    = additive , { ( "<" | ">" | "<=" | ">=" ) , additive } ;
+additive      = multiplicative , { ( "+" | "-" ) , multiplicative } ;
+multiplicative= unary , { ( "*" | "/" | "%" ) , unary } ;
+unary         = ( "-" | "!" | "+" ) , unary | postfix ;
+postfix       = primary , { ( callSuffix | memberSuffix | indexSuffix ) } ;
+
+callSuffix    = "(" , [ argList ] , ")" ;
+argList       = namedArg , { "," , namedArg } ;
+namedArg      = [ identifier , ":" ] , expression ;                   (* name: optional *)
+
+memberSuffix  = "." , identifier ;
+indexSuffix   = "[" , expression , [ ":" , expression ] , "]" ;
+
+primary       = literal
+              | identifier
+              | qualifiedName
+              | "(" , expression , ")"
+              | objectLiteral
+              | structLiteral
+              | arrayLiteral
+              | animationExpr
+              | "this" ;
+
+(* Struct / product-type construction. Equivalent to a named-argument call of the
+   same type (see VLS §2.6). The leading type name supplies the static type. *)
+structLiteral  = ( identifier | qualifiedName ) , "{" ,
+                 [ fieldInit , { "," , fieldInit } , [ "," ] ] , "}" ;
+
+literal       = intLiteral | floatLiteral | stringLiteral | rawString
+              | boolLiteral | nullLiteral
+              | durationLit | rateLit | angleLit | resolutionLit | byteRateLit ;
+
+(* Object / struct literal: field initialisers separated by commas.
+   The trailing comma is optional (AI-friendly, diff-friendly). *)
+objectLiteral = "{" , [ fieldInit , { "," , fieldInit } , [ "," ] ] , "}" ;
+fieldInit     = identifier , ":" , expression ;
+
+arrayLiteral  = "[" , [ expression , { "," , expression } , [ "," ] ] , "]" ;
+
+(* Built-in animation constructors (return an Animation value).
+   Both lower to the same IR Animation node. *)
+animationExpr = keyframesExpr | animateExpr ;
+
+keyframesExpr = "keyframes" , "{" , { keyframe } ,
+                [ "easing" , ":" , expression , ";" ] , "}" ;
+(* The time operand is a general expression (not only a literal) so that
+   parameterized animations can compute keyframe times from function arguments,
+   e.g. `at start + 0.5 s:`. See VLS §6.1. *)
+keyframe      = "at" , expression , ":" , expression , ";" ;
+
+animateExpr   = "animate" , "{" ,
+                "from" , ":" , expression , ";"
+              , "to"   , ":" , expression , ";"
+              , "duration" , ":" , expression , ";"
+              , [ "delay" , ":" , expression , ";" ]
+              , [ "easing" , ":" , expression , ";" ]
+              , "}" ;
+
+(* ============================ 8. TYPES ==================================== *)
+typeExpr      = typePrimary , { "|" , typePrimary } ;               (* union types *)
+typePrimary   = baseType
+              | optionalType
+              | arrayType
+              | referenceType
+              | genericType
+              | "(" , typeExpr , ")"
+              | identifier ;                                        (* named / custom types *)
+
+baseType      = "bool" | "int" | "uint" | "float" | "string"
+              | "Duration" | "Frame" | "Resolution" | "Angle"
+              | "Color" | "Vec2" | "Vec3" | "Vec4" | "Mat3" | "Mat4"
+              | "Quaternion" | qualifiedName ;
+
+optionalType  = typePrimary , "?" ;
+arrayType     = "[" , typeExpr , "]" ;
+referenceType = "&" , typeExpr ;
+genericType   = identifier , "<" , typeExpr , { "," , typeExpr } , ">" ;
+
+(* ============================ 9. WHITESPACE ============================== *)
+(* ws = ( ? space, tab, newline ? | lineComment | blockComment ) ;
+   Whitespace and comments are not significant except as token separators. *)
+
+(* Statement termination (automatic semicolon insertion).
+   A statement or declaration is terminated by ';', or by a line break, or by the
+   closing '}' of its enclosing block. Newlines are therefore *soft* terminators:
+   they never end a line that is syntactically incomplete (e.g. a continued
+   argument list or a trailing binary operator).
+
+   This rule exists because every canonical example in VEYRA_EXAMPLES.md omits
+   semicolons; a grammar that required them would reject its own reference
+   documents. ';' remains valid and preferred for dense single-line code.
+
+   Strict mode — used when validating AI-generated code in CI — MAY require
+   explicit ';' terminators. *)
+stmtEnd       = ";" | ? end of line ? | ? before "}" ? ;
+
+(* ============================ 10. NOTES =================================== *)
+(*
+   10.1  All durations in source use explicit unit suffixes (s, ms, min, h).
+         Mixed-unit arithmetic is resolved by the type checker to base units
+         (seconds for Duration, frames for Frame) with the project frame rate.
+   10.2  Numeric literals without a unit suffix are plain int/float and are
+         NOT implicitly convertible to Duration/Angle/Resolution.
+   10.3  The ':' inside object literals is a field separator, distinct from
+         the ':' that introduces a type annotation (const x: int).
+   10.4  Function and clip constructors share the call syntax; the difference
+         is purely semantic (a constructor returns a value of its type).
+   10.5  'match' is included for completeness; MVP semantic analysis supports
+         literal and enum patterns only.
+*)
