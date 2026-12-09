@@ -127,6 +127,27 @@ function renderSyntheticPng(w: number, h: number): Buffer {
   return c.toBuffer("image/png");
 }
 
+/** Describe the font environment, for failures that are really about fonts. */
+function fontDiagnostics(): string {
+  const canvas = createCanvas(120, 40);
+  const ctx: any = canvas.getContext("2d");
+  const probes = ["sans-serif", "DejaVu Sans", "Liberation Sans", "Inter", "Arial"];
+  const found: string[] = [];
+  for (const family of probes) {
+    ctx.clearRect(0, 0, 120, 40);
+    ctx.fillStyle = "#000";
+    ctx.font = `24px ${family}`;
+    ctx.fillText("Ag", 4, 30);
+    const data = ctx.getImageData(0, 0, 120, 40).data;
+    let painted = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i] > 0) painted++;
+    if (painted > 20) found.push(family);
+  }
+  return found.length
+    ? ` [fonts that paint: ${found.join(", ")}]`
+    : ` [no font painted anything — the runner has no usable font installed; install fonts-dejavu-core]`;
+}
+
 export const renderTests: RenderTest[] = [
   {
     name: "render: solid background fills every corner",
@@ -153,7 +174,10 @@ export const renderTests: RenderTest[] = [
       const bg: [number, number, number] = [11, 31, 51];
       assert(contentPixels(hidden.data, bg) < 200, "frame 0 should be (almost) empty");
       const n = contentPixels(visible.data, bg);
-      assert(n > 2000, `frame 60 should contain text, found ${n} differing pixels`);
+      // Text rendering depends on a system font being resolvable. On a bare CI runner
+      // there may be none at all, which is an environment problem, not a renderer bug
+      // — say so explicitly instead of reporting "text did not paint".
+      assert(n > 2000, `frame 60 should contain text, found ${n} differing pixels${fontDiagnostics()}`);
     },
   },
   {

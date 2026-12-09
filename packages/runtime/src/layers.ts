@@ -147,8 +147,21 @@ function drawText(ctx: Ctx, src: Record<string, any>, width: number, height: num
   void width; void height;
 }
 
+/**
+ * Build a CSS font-family list.
+ *
+ * Veyra programs ask for a specific family ("Inter"), but a render host may not have
+ * it: a CI container typically ships DejaVu and nothing else. Naming the requested
+ * family first and then falling back keeps the intent while guaranteeing that glyphs
+ * appear — otherwise the whole text layer silently paints nothing, which is a fail
+ * no one notices until they look at a frame.
+ */
+const FONT_FALLBACKS = ['DejaVu Sans', 'Liberation Sans', 'Helvetica', 'Arial', 'sans-serif'];
+
 function quoteFamily(family: string): string {
-  return /[\s]/.test(family) ? `"${family}"` : family;
+  const quote = (f: string) => (/[\s]/.test(f) ? `"${f}"` : f);
+  const chain = [family, ...FONT_FALLBACKS.filter((f) => f !== family)];
+  return chain.map(quote).join(", ");
 }
 
 // ------------------------------------------------------------------ shape ----
