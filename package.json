@@ -1,0 +1,24 @@
+{
+  "name": "veyra",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Veyra language toolchain: lexer, parser, type checker, IR lowerer, renderer (IR -> pixels), validate/render CLI, test suite.",
+  "scripts": {
+    "validate": "tsx packages/cli/src/index.ts",
+    "validate:examples": "tsx packages/cli/src/index.ts examples",
+    "self-test": "tsx packages/cli/src/index.ts --self-test",
+    "test": "tsx tests/run-tests.ts",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm run test && npm run test:schema",
+    "test:schema": "tsx tests/schema-examples.ts",
+    "render": "tsx packages/cli/src/index.ts render"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "ajv": "^8.12.0",
+    "tsx": "^4.7.0",
+    "typescript": "^5.4.0",
+    "@napi-rs/canvas": "^0.1.80"
+  }
+}
