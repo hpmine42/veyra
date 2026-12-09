@@ -1,8 +1,10 @@
 // Builds the demo contact sheet: nine frames of demo/showcase.vy side by side.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createCanvas } from "@napi-rs/canvas";
-import { compile, makeLoader } from "../../packages/compiler/src/index.ts";
-import { renderFrame, loadAssets } from "../../packages/runtime/src/index.ts";
+import { compile } from "../../packages/compiler/src/index.ts";
+import { makeLoader } from "../../packages/compiler/src/node-io.ts";
+import { renderFrame } from "../../packages/runtime/src/index.ts";
+import { loadAssets } from "../../packages/runtime/src/assets.ts";
 
 const ROOT = "/home/user/veyra";
 const src = readFileSync(`${ROOT}/demo/showcase.vy`, "utf8");

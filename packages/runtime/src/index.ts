@@ -11,8 +11,12 @@ export * from "./compositor.ts";
 export * from "./animation.ts";
 export * from "./color.ts";
 export * from "./layers.ts";
-export * from "./export.ts";
-export * from "./assets.ts";
+
+// Node-only modules are NOT re-exported here. The browser build imports this file
+// for the compositor, and `export *` from export.ts/assets.ts would bundle
+// node:fs and @napi-rs/canvas into it. Node consumers import them directly:
+//   import { exportFrames } from "packages/runtime/src/export.ts";
+//   import { loadAssets } from "packages/runtime/src/assets.ts";
 
 export interface FrameRequest {
   ir: VeyraIR;

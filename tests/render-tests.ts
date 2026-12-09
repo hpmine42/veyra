@@ -6,7 +6,8 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { compile, makeLoader } from "../packages/compiler/src/index.ts";
+import { compile } from "../packages/compiler/src/index.ts";
+import { makeLoader } from "../packages/compiler/src/node-io.ts";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import {
   renderFrame,
@@ -14,9 +15,8 @@ import {
   resolveTransform,
   sampleAnimation,
   transitionState,
-  loadAssets,
-  resolveAssetPath,
 } from "../packages/runtime/src/index.ts";
+import { loadAssets, resolveAssetPath } from "../packages/runtime/src/assets.ts";
 
 export interface RenderTest {
   name: string;
@@ -158,13 +158,13 @@ export const renderTests: RenderTest[] = [
       const clip = ir.compositions["composition://main"].timeline.tracks[0].clips[1];
       const first = clip.animations.find((a: any) => a.property === "transform.position.y");
       assert(!!first, "position.y animation missing");
-      const atStart = sampleAnimation(first, 0, 30);
-      const atEnd = sampleAnimation(first, 36, 30);
+      const atStart = sampleAnimation(first, 0, 30) as number;
+      const atEnd = sampleAnimation(first, 36, 30) as number;
       assert(atStart === 660, `start value was ${atStart}, expected 660`);
       assert(atEnd === 540, `end value was ${atEnd}, expected 540`);
       // OutBack overshoots past the target before settling; if easing were ignored
       // the sampled value could never be below the destination.
-      const mid = sampleAnimation(first, 20, 30);
+      const mid = sampleAnimation(first, 20, 30) as number;
       assert(mid < 540, `outBack should overshoot below 540, got ${mid}`);
     },
   },

@@ -1,0 +1,84 @@
+# Continuous integration: every push and PR must keep the toolchain honest.
+#
+# The job is split into independent steps so a failure names the gate that broke:
+# types, compiler tests, schema, CLI behaviour, or the web build.
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Toolchain
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Compiler + renderer tests
+        run: npm test
+
+      - name: Schema self-check
+        run: npm run test:schema
+
+      - name: Validate every example
+        run: npm run validate:examples
+
+      - name: Documented diagnostics still fire
+        run: npm run self-test
+
+      - name: Playground logic tests
+        run: npm run test:web
+
+  build:
+    name: Playground build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build static site
+        run: npm run build:web
+
+      - name: Check the bundle is self-contained
+        run: |
+          test -f dist/web/index.html || { echo "no index.html"; exit 1; }
+          # The playground must not reference absolute paths: it is served from a
+          # repository subpath on GitHub Pages.
+          if grep -o 'src="/[^"]*"' dist/web/index.html; then
+            echo "absolute asset path found; base must be relative"
+            exit 1
+          fi
+          echo "bundle size:"
+          du -sh dist/web
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playground
+          path: dist/web
+          retention-days: 7

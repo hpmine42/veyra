@@ -12,8 +12,10 @@
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { createCanvas } from "@napi-rs/canvas";
-import { compile, makeLoader } from "../packages/compiler/src/index.ts";
-import { renderFrame, projectDuration, loadAssets } from "../packages/runtime/src/index.ts";
+import { compile } from "../packages/compiler/src/index.ts";
+import { makeLoader } from "../packages/compiler/src/node-io.ts";
+import { renderFrame, projectDuration } from "../packages/runtime/src/index.ts";
+import { loadAssets } from "../packages/runtime/src/assets.ts";
 
 const ROOT = new URL("..", import.meta.url).pathname.replace(/\/$/, "");
 const SRC = `${ROOT}/demo/showcase.vy`;
