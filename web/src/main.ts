@@ -44,6 +44,8 @@ const els = {
   canvas: $<HTMLCanvasElement>("frame"),
   empty: $("empty"),
   play: $("play"),
+  playIcon: $("play-icon"),
+  pauseIcon: $("pause-icon"),
   prev: $("prev"),
   next: $("next"),
   scrub: $<HTMLInputElement>("scrub"),
@@ -313,21 +315,34 @@ function setFrame(n: number) {
 }
 
 // ---------------------------------------------------------------- playback ----
+/**
+ * The transport button is the only place that has to know which icon means what, so
+ * that "playing" cannot drift out of sync with what is drawn. Before this the button
+ * kept the play triangle and only tinted itself, which read as a highlighted play
+ * button rather than a pause control.
+ */
+function syncPlayButton() {
+  const playing = state.playing;
+  els.playIcon.hidden = playing;
+  els.pauseIcon.hidden = !playing;
+  els.play.setAttribute("aria-label", playing ? "Pause" : "Play");
+  els.play.setAttribute("aria-pressed", String(playing));
+  els.play.classList.toggle("active", playing);
+}
+
 function stopPlayback() {
   state.playing = false;
   if (state.timer !== null) {
     clearInterval(state.timer);
     state.timer = null;
   }
-  els.play.classList.remove("active");
-  els.play.setAttribute("aria-label", "Play");
+  syncPlayButton();
 }
 
 function startPlayback() {
   if (!state.ir || state.total <= 1) return;
   state.playing = true;
-  els.play.classList.add("active");
-  els.play.setAttribute("aria-label", "Pause");
+  syncPlayButton();
   const interval = 1000 / state.fps;
   let last = performance.now();
   state.timer = window.setInterval(() => {
@@ -660,5 +675,8 @@ window.addEventListener("drop", async (e) => {
 });
 
 // -------------------------------------------------------------------- start ----
+// Establish the button state from the same function that later updates it, so the
+// initial render cannot disagree with `state.playing`.
+syncPlayButton();
 compileNow();
 els.problems.dataset.collapsed = "false";
