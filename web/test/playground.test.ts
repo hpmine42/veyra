@@ -231,6 +231,81 @@ composition Main() {
     console.log("        play/pause icons swap through one function");
   });
 
+  await check("a project split across files compiles", async () => {
+    // The worker used to compile with makeNullLoader(), so any program importing a
+    // local file failed with "cannot resolve" and no hint that multi-file was
+    // unsupported. Files now travel to the worker and are resolved there.
+    const { compile, makeLoaderFromResolver } = await import("../../packages/compiler/src/index.ts");
+
+    const lib = `import veyra.core
+import veyra.timeline
+import veyra.video
+export composition Card(fill: string) {
+  let tl = Timeline { frameRate: 30 fps, duration: 1 s }
+  let t = tl.addTrack(kind: TrackKind.Video, name: "bg")
+  t.add(SolidLayer { color: Color.fromHex(fill), start: 0 s, duration: 1 s })
+  return tl
+}`;
+    const main = `import veyra.core
+import veyra.timeline
+import veyra.video
+import { Card } from "./lib.vy"
+project "P" { resolution: 320 x 180; frameRate: 30 fps; main: Main() }
+composition Main() {
+  let tl = Sequence { frameRate: 30 fps, compositions: [Card("#ff0000")] }
+  return tl
+}`;
+
+    const files: Record<string, string> = { "lib.vy": lib };
+    const loader = makeLoaderFromResolver((p: string) => files[p.replace(/^\.\//, "")] ?? null);
+    const res: any = compile(main, "playground.vy", loader, true);
+    const errors = res.diagnostics.filter((d: any) => d.severity === "error");
+    if (errors.length) throw new Error(`expected a clean compile, got ${errors[0].code}: ${errors[0].message}`);
+    if (!res.ir) throw new Error("no IR for the multi-file program");
+
+    // Without the extra file the import cannot resolve: this is the behaviour the
+    // worker produced for every project before the change.
+    const bare = compile(main, "playground.vy", makeLoaderFromResolver(() => null), true);
+    if (!bare.diagnostics.some((d: any) => d.severity === "error")) {
+      throw new Error("an unresolved local import should be an error");
+    }
+    console.log("        import { Card } from \"./lib.vy\" resolves; missing file errors");
+  });
+
+  await check("editing an imported file recompiles with the new content", async () => {
+    // The module cache was module-global and keyed by import path alone. Editing an
+    // imported file and recompiling kept serving the first version, so the preview
+    // silently disagreed with the editor.
+    const { compile, makeLoaderFromResolver } = await import("../../packages/compiler/src/index.ts");
+
+    const lib = (hex: string) => `import veyra.core
+import veyra.timeline
+import veyra.video
+export composition Card() {
+  let tl = Timeline { frameRate: 30 fps, duration: 1 s }
+  let t = tl.addTrack(kind: TrackKind.Video, name: "bg")
+  t.add(SolidLayer { color: Color.fromHex("${hex}"), start: 0 s, duration: 1 s })
+  return tl
+}`;
+    const main = `import veyra.core
+import veyra.timeline
+import veyra.video
+import { Card } from "./lib.vy"
+project "P" { resolution: 320 x 180; frameRate: 30 fps; main: Main() }
+composition Main() { let tl = Sequence { frameRate: 30 fps, compositions: [Card()] } return tl }`;
+
+    const colourAfterCompiling = (hex: string): string => {
+      const res: any = compile(main, "playground.vy", makeLoaderFromResolver(() => lib(hex)), true);
+      return JSON.stringify(res.ir).match(/#[0-9a-f]{6}/i)?.[0] ?? "none";
+    };
+
+    const first = colourAfterCompiling("#ff0000");
+    const second = colourAfterCompiling("#00ff00");
+    if (first === second) throw new Error(`recompiling reused the stale module: still ${second}`);
+    if (second !== "#00ff00") throw new Error(`expected the edited colour, got ${second}`);
+    console.log(`        ${first} then ${second} — the edit is visible`);
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   console.log("\nNot covered here (needs a real browser): Monaco rendering, worker boot, layout.");
   if (fail) process.exit(1);

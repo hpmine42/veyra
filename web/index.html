@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Veyra — describe a video, get frames</title>
-  <meta name="description" content="Write Veyra, render frames. A deterministic video language with a live preview, entirely in your browser.">
+  <title>Veyra</title>
+  <meta name="description" content="Veyra editor. Writes .vy files, renders frames in the browser.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230b1120'/><path d='M8 9l8 15 8-15' stroke='%23ffb703' stroke-width='3.2' fill='none' stroke-linejoin='round' stroke-linecap='round'/></svg>">
 </head>
 <body>
@@ -36,7 +36,7 @@
               <span>PNG frame</span><small>the frame on screen</small>
             </button>
             <button type="button" role="menuitem" data-export="frames">
-              <span>PNG sequence</span><small>every frame, as a zip-free folder</small>
+              <span>PNG sequence</span><small>one file per frame</small>
             </button>
             <button type="button" role="menuitem" data-export="video">
               <span>Video</span><small id="video-format">records in real time</small>
@@ -49,9 +49,17 @@
     <main class="workspace">
       <!-- editor -->
       <section class="pane editor-pane" aria-label="Veyra source">
-        <div class="pane-head">
-          <span class="file">playground.vy</span>
-          <span id="cursor" class="muted mono">1:1</span>
+        <div class="pane-head files-head">
+          <div id="tabs" class="tabs" role="tablist" aria-label="Project files"></div>
+          <div class="files-actions">
+            <button id="new-file" class="icon small" type="button" aria-label="New file" title="New file">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+            </button>
+            <button id="open-files" class="icon small" type="button" aria-label="Open files" title="Open files">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5V18a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 18V9.8a1.5 1.5 0 0 0-1.5-1.5h-6L11 6.2A1.4 1.4 0 0 0 9.9 5.6H5.5A1.5 1.5 0 0 0 4 7.1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            </button>
+            <span id="cursor" class="muted mono">1:1</span>
+          </div>
         </div>
         <div id="editor" class="editor-host"></div>
       </section>

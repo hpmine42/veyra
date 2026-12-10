@@ -3,16 +3,22 @@
 // Runs the real compiler (the same packages/cli uses) inside a Web Worker so typing
 // never blocks the UI thread. Nothing is reimplemented here: this file is glue.
 //
-// Veyra programs in the playground are single-file (imports of `veyra.*` modules are
-// language built-ins, not local files), so the loader never has to resolve anything.
+// A project can span several files. `import veyra.*` resolves to language built-ins,
+// but `import "./lib.vy"` is a real file, and the compiler asks the loader for it.
+// The playground keeps those extra files in a map and the loader reads from there —
+// without it, any program that imports a local module failed to compile with no
+// explanation beyond "cannot resolve".
 
-import { compile, makeNullLoader } from "../../packages/compiler/src/index.ts";
+import { compile, makeLoaderFromResolver } from "../../packages/compiler/src/index.ts";
 import { projectDuration } from "../../packages/runtime/src/index.ts";
 import type { CompileResult } from "../../packages/compiler/src/index.ts";
 
 export interface WorkerRequest {
   id: number;
+  /** The file being edited. */
   source: string;
+  /** Other project files, keyed by the path used in import statements. */
+  files?: Record<string, string>;
 }
 
 export interface WorkerResponse {
@@ -44,8 +50,46 @@ const ctx = self as unknown as {
   postMessage: (msg: WorkerResponse, transfer?: Transferable[]) => void;
 };
 
+/**
+ * Resolve an import against the project's file map.
+ *
+ * Import paths are written relative to the importing file, so the lookup tries the
+ * path as written, then normalises away "./" and "../" segments. A file may also be
+ * addressed by its bare name, which is what a user gets when they drop several files
+ * whose imports were written for a flat directory.
+ */
+function makeProjectLoader(files: Record<string, string> | undefined, mainFile: string) {
+  const normalise = (path: string): string => {
+    const out: string[] = [];
+    for (const part of path.split("/")) {
+      if (!part || part === ".") continue;
+      if (part === "..") out.pop();
+      else out.push(part);
+    }
+    return out.join("/");
+  };
+
+  if (!files || Object.keys(files).length === 0) {
+    return makeLoaderFromResolver(() => null);
+  }
+
+  return makeLoaderFromResolver((importPath: string) => {
+    const candidates = [normalise(importPath), normalise(`${mainFile}/${importPath}`)];
+    // Last resort: match on the bare file name, so a flat set of dropped files works
+    // even when their imports were written as "./lib.vy" and they sit at another path.
+    const bare = importPath.split("/").pop() ?? importPath;
+    for (const candidate of candidates) {
+      if (files[candidate] !== undefined) return files[candidate];
+    }
+    for (const [key, value] of Object.entries(files)) {
+      if (key.split("/").pop() === bare) return value;
+    }
+    return null;
+  });
+}
+
 ctx.onmessage = (event: MessageEvent<WorkerRequest>) => {
-  const { id, source } = event.data;
+  const { id, source, files } = event.data;
   const started = performance.now();
 
   let result: CompileResult | null = null;
@@ -58,7 +102,7 @@ ctx.onmessage = (event: MessageEvent<WorkerRequest>) => {
   try {
     // Schema validation is on: the playground should refuse to preview an IR that
     // violates vyir/1, exactly like the CLI does.
-    result = compile(source, "playground.vy", makeNullLoader(), true);
+    result = compile(source, "playground.vy", makeProjectLoader(files, "playground.vy"), true);
   } catch (err: any) {
     ctx.postMessage({
       id,

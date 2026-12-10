@@ -43,6 +43,9 @@ const els = {
 
   canvas: $<HTMLCanvasElement>("frame"),
   empty: $("empty"),
+  tabs: $("tabs"),
+  newFile: $("new-file"),
+  openFiles: $("open-files"),
   play: $("play"),
   playIcon: $("play-icon"),
   pauseIcon: $("pause-icon"),
@@ -74,6 +77,39 @@ const els = {
   toast: $("toast"),
 };
 
+// --------------------------------------------------------------------- files --
+// A program can be one file or several that import each other. Each file gets its own
+// Monaco model, so switching tabs keeps undo history and cursor position per file, and
+// the compile worker receives the whole project.
+const MAIN_FILE = "playground.vy";
+const files = new Map<string, monaco.editor.ITextModel>();
+
+/** The path shown in an import statement that refers to a local file. */
+function importPathFor(name: string): string {
+  return name === MAIN_FILE ? name : `./${name}`;
+}
+
+function fileNames(): string[] {
+  return [...files.keys()];
+}
+
+/** Every non-active file, keyed by the path an import would use. */
+function otherFiles(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, model] of files) {
+    if (name !== state.activeFile) out[importPathFor(name)] = model.getValue();
+  }
+  return out;
+}
+
+function ensureModel(name: string, content = ""): monaco.editor.ITextModel {
+  const existing = files.get(name);
+  if (existing) return existing;
+  const model = monaco.editor.createModel(content, VEYRA_LANGUAGE_ID, monaco.Uri.parse(`inmemory://veyra/${name}`));
+  files.set(name, model);
+  return model;
+}
+
 // --------------------------------------------------------------------- state --
 interface State {
   ir: VeyraIR | null;
@@ -84,6 +120,8 @@ interface State {
   timer: number | null;
   images: Record<string, HTMLImageElement>;
   compiledAt: number | null;
+  /** The file currently in the editor. */
+  activeFile: string;
 }
 
 const state: State = {
@@ -95,6 +133,7 @@ const state: State = {
   timer: null,
   images: {},
   compiledAt: null,
+  activeFile: MAIN_FILE,
 };
 
 // ------------------------------------------------------------------- toasts --
@@ -116,16 +155,19 @@ monaco.languages.setMonarchTokensProvider(VEYRA_LANGUAGE_ID, veyraTokensProvider
 monaco.languages.setLanguageConfiguration(VEYRA_LANGUAGE_ID, veyraLanguageConfig);
 monaco.editor.defineTheme("veyra", IDE_DEFAULTS);
 
+// Restore the main file. The older "veyra.source" key is still read so a program
+// saved before multi-file support is not lost on the first load after the change.
 const savedSource = (() => {
   try {
-    return localStorage.getItem("veyra.source");
+    return localStorage.getItem(`veyra.file.${MAIN_FILE}`) ?? localStorage.getItem("veyra.source");
   } catch {
     return null;
   }
 })();
 
+ensureModel(MAIN_FILE, savedSource ?? DEFAULT_SAMPLE.source);
 const editor = monaco.editor.create(els.editorHost, {
-  value: savedSource ?? DEFAULT_SAMPLE.source,
+  model: files.get(MAIN_FILE)!,
   language: VEYRA_LANGUAGE_ID,
   theme: "veyra",
   automaticLayout: true,
@@ -152,6 +194,129 @@ const editor = monaco.editor.create(els.editorHost, {
 editor.onDidChangeCursorPosition((e) => {
   els.cursor.textContent = `${e.position.lineNumber}:${e.position.column}`;
 });
+
+// ------------------------------------------------------------- file handling --
+function renderTabs() {
+  els.tabs.innerHTML = "";
+  for (const name of fileNames()) {
+    const active = name === state.activeFile;
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.className = `tab${active ? " active" : ""}`;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(active));
+    tab.title = name === MAIN_FILE ? "The entry file" : `import "${importPathFor(name)}"`;
+    tab.textContent = name;
+
+    // Only extra files can be removed; the entry file always exists.
+    if (name !== MAIN_FILE) {
+      const close = document.createElement("span");
+      close.className = "tab-close";
+      close.setAttribute("role", "button");
+      close.setAttribute("aria-label", `Close ${name}`);
+      close.textContent = "\u00d7";
+      close.addEventListener("click", (e) => {
+        e.stopPropagation();
+        removeFile(name);
+      });
+      tab.appendChild(close);
+    }
+
+    tab.addEventListener("click", () => switchTo(name));
+    els.tabs.appendChild(tab);
+  }
+}
+
+function switchTo(name: string) {
+  const model = files.get(name);
+  if (!model || name === state.activeFile) return;
+  state.activeFile = name;
+  editor.setModel(model);
+  renderTabs();
+  compileNow();
+}
+
+function removeFile(name: string) {
+  if (name === MAIN_FILE) return;
+  const model = files.get(name);
+  files.delete(name);
+  model?.dispose();
+  try {
+    localStorage.removeItem(`veyra.file.${name}`);
+  } catch {
+    /* storage may be unavailable; the file is still gone for this session */
+  }
+  if (state.activeFile === name) {
+    state.activeFile = MAIN_FILE;
+    editor.setModel(files.get(MAIN_FILE)!);
+  }
+  renderTabs();
+  compileNow();
+}
+
+/** Add a file, returning false when the name is already taken. */
+function addFile(name: string, content = ""): boolean {
+  if (files.has(name)) return false;
+  ensureModel(name, content);
+  renderTabs();
+  return true;
+}
+
+els.newFile.addEventListener("click", () => {
+  // Suggest a free name rather than prompting: a dialog in the middle of editing is
+  // more disruption than help, and the tab is renameable by re-adding.
+  let i = 1;
+  while (files.has(`untitled${i}.vy`)) i++;
+  const name = `untitled${i}.vy`;
+  addFile(name, `// ${name}\n`);
+  switchTo(name);
+  toast(`Created ${name}`);
+});
+
+els.openFiles.addEventListener("click", () => {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.multiple = true;
+  input.accept = ".vy,text/plain";
+  input.onchange = async () => {
+    await importFiles(Array.from(input.files ?? []));
+  };
+  input.click();
+});
+
+async function importFiles(selected: File[]) {
+  const vy = selected.filter((f) => f.name.endsWith(".vy"));
+  if (!vy.length) return toast("Those files are not .vy");
+
+  // A single dropped file replaces the editor contents: that is what "open a file"
+  // means. Several files become a project, with the first one active.
+  if (vy.length === 1 && files.size === 1) {
+    const text = await vy[0].text();
+    files.get(MAIN_FILE)!.setValue(text);
+    toast(`Opened ${vy[0].name}`);
+    compileNow();
+    return;
+  }
+
+  let added = 0;
+  for (const file of vy) {
+    if (files.has(file.name)) {
+      // Keep both: overwriting silently would destroy work the user cannot get back.
+      let i = 2;
+      while (files.has(file.name.replace(/\.vy$/, `.${i}.vy`))) i++;
+      const name = file.name.replace(/\.vy$/, `.${i}.vy`);
+      if (addFile(name, await file.text())) added++;
+    } else if (addFile(file.name, await file.text())) {
+      added++;
+    }
+  }
+  renderTabs();
+  if (added) {
+    switchTo(fileNames().find((n) => n !== MAIN_FILE) ?? MAIN_FILE);
+    toast(`Added ${added} file${added === 1 ? "" : "s"}`);
+  }
+  compileNow();
+}
 
 // ---------------------------------------------------------------- compilation --
 const worker = new Worker(new URL("./compile.worker.ts", import.meta.url), { type: "module" });
@@ -190,7 +355,7 @@ function renderProblems(diagnostics: Diagnostic[]) {
   els.problemsCount.classList.toggle("has-errors", errors.length > 0);
 
   if (!diagnostics.length) {
-    els.problemsList.innerHTML = `<li class="problems-empty">No problems. The program compiles and the preview is driven by its IR.</li>`;
+    els.problemsList.innerHTML = `<li class="problems-empty">No problems.</li>`;
     return;
   }
 
@@ -241,7 +406,8 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     els.scrub.max = "0";
     els.scrub.value = "0";
     els.timecode.textContent = "0 / 0";
-    setStatus("err", `${msg.diagnostics.filter((d) => d.severity === "error").length} error(s)`);
+    const errors = msg.diagnostics.filter((d) => d.severity === "error").length;
+    setStatus("err", `${errors} error${errors === 1 ? "" : "s"}`);
     // Keep the old pixels off screen: a stale frame next to new errors is a lie.
     const ctx = els.canvas.getContext("2d");
     if (ctx) ctx.clearRect(0, 0, els.canvas.width, els.canvas.height);
@@ -263,7 +429,10 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
   els.scrub.value = String(state.frame);
 
   const warnings = msg.diagnostics.filter((d) => d.severity !== "error").length;
-  setStatus("ok", `compiled in ${msg.elapsedMs.toFixed(0)} ms${warnings ? ` · ${warnings} warning(s)` : ""}`);
+  setStatus(
+    "ok",
+    `${msg.elapsedMs.toFixed(0)} ms${warnings ? ` · ${warnings} warning${warnings === 1 ? "" : "s"}` : ""}`,
+  );
 
   syncAssets(ir);
   paint();
@@ -273,7 +442,7 @@ function compileNow() {
   if (!editor.getModel()) return;
   inFlight++;
   setStatus("busy", "compiling…");
-  const req: WorkerRequest = { id: ++requestId, source: editor.getValue() };
+  const req: WorkerRequest = { id: ++requestId, source: editor.getValue(), files: otherFiles() };
   worker.postMessage(req);
 }
 
@@ -286,7 +455,8 @@ function scheduleCompile(delay = 260) {
 
 editor.onDidChangeModelContent(() => {
   try {
-    localStorage.setItem("veyra.source", editor.getValue());
+    localStorage.setItem(`veyra.file.${state.activeFile}`, editor.getValue());
+    localStorage.setItem("veyra.files", JSON.stringify(fileNames()));
   } catch {
     /* private mode: not being able to persist is fine */
   }
@@ -662,19 +832,30 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// Drag a .vy file anywhere on the page to load it.
+// Drop .vy files anywhere on the page. One file opens it; several become a project.
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", async (e) => {
   e.preventDefault();
-  const file = e.dataTransfer?.files?.[0];
-  if (!file) return;
-  if (!file.name.endsWith(".vy")) return toast("Drop a .vy file");
-  editor.setValue(await file.text());
-  compileNow();
-  toast(`Loaded ${file.name}`);
+  const dropped = Array.from(e.dataTransfer?.files ?? []);
+  if (!dropped.length) return;
+  await importFiles(dropped);
 });
 
 // -------------------------------------------------------------------- start ----
+// Restore the project: the main file is created above, extras are re-created here so
+// a reload does not silently lose the second half of a project.
+try {
+  const names: string[] = JSON.parse(localStorage.getItem("veyra.files") ?? "[]");
+  for (const name of names) {
+    if (name === MAIN_FILE || files.has(name)) continue;
+    const content = localStorage.getItem(`veyra.file.${name}`);
+    if (content !== null) ensureModel(name, content);
+  }
+  renderTabs();
+} catch {
+  /* a corrupt entry must not stop the editor from starting */
+}
+
 // Establish the button state from the same function that later updates it, so the
 // initial render cannot disagree with `state.playing`.
 syncPlayButton();
