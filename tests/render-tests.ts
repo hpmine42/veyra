@@ -343,7 +343,7 @@ export const renderTests: RenderTest[] = [
       const sphere = scene.meshes.find((m: any) => m.geometry === "geometry://sphere");
       const plane = scene.meshes.find((m: any) => m.geometry === "geometry://plane");
       assert(sphere?.geometryParams?.r === 1.5, `sphere radius in IR was ${JSON.stringify(sphere?.geometryParams)}, expected {r: 1.5}`);
-      assert(plane?.geometryParams?.w === 20, `plane width in IR was ${JSON.stringify(plane?.geometryParams)}, expected w: 20`);
+      assert(plane?.geometryParams?.w === 60, `plane width in IR was ${JSON.stringify(plane?.geometryParams)}, expected w: 60`);
     },
   },
   {
@@ -399,6 +399,28 @@ export const renderTests: RenderTest[] = [
       }
       const ratio = changed / (a.width * a.height);
       assert(ratio > 0.03, `only ${(ratio * 100).toFixed(1)}% of pixels changed between frames 0 and 180`);
+    },
+  },
+  {
+    name: "render: a ground plane that passes the camera still fills the frame",
+    run() {
+      // A big floor has corners behind the camera. They are clipped against the near
+      // plane, and the surviving points lie exactly ON it — re-testing them with the
+      // same near guard discarded them and left the ground stopping in mid-frame.
+      const ir = build("examples/example06_3d.vy");
+      const { data, width, height } = render(ir, 60);
+      // Frame 60 puts the camera at (0,2,6), the closest approach in the animation.
+      const coverage = (y: number) => {
+        let filled = 0;
+        for (let x = 0; x < width; x += 4) {
+          const [r, g, b] = px(data, width, x, y);
+          if (r + g + b > 30) filled++;
+        }
+        return filled / (width / 4);
+      };
+      assert(coverage(height - 5) > 0.99, `ground should reach the bottom edge, coverage ${coverage(height - 5)}`);
+      assert(coverage(Math.floor(height * 0.85)) > 0.99, `ground should cover the lower third, coverage ${coverage(Math.floor(height * 0.85))}`);
+      assert(coverage(10) < 0.5, `the top of the frame should be sky, coverage ${coverage(10)}`);
     },
   },
   {

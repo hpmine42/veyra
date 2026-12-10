@@ -402,21 +402,33 @@ function drawScene3D(ctx: Ctx, src: Record<string, any>, width: number, height: 
         const world = rotatePoint([lx, ly, lz], model.rotation);
         return [c[0] + world[0], c[1] + world[1], c[2] + world[2]];
       });
+      // Clip, then project with the clipping guard relaxed: points that survived
+      // clipping sit exactly ON the near plane, so re-testing them with the same
+      // `z > NEAR` rule discarded them and left a polygon that did not reach the
+      // bottom of the frame.
       const poly = clipNearPlane(corners, cam, forward, NEAR)
-        .map(project)
+        .map((p) => projectAt(p, cam, forward, right, up, focal, NEAR * 0.5))
         .filter(Boolean) as { x: number; y: number }[];
       if (poly.length < 3) {
         ctx.restore();
         continue;
       }
-      // A flat fill reads as a solid wedge. A vertical gradient from the lit far edge
-      // toward a darker near edge gives the ground depth.
+      // A flat fill reads as a solid wedge. A vertical gradient from the far edge
+      // toward the near edge gives the ground depth. The gradient must cover the whole
+      // canvas height, not just the polygon's own span: the ground's far edge often
+      // sits above the top of the frame, and letting the gradient end there left a
+      // black band where the floor should still be visible.
       const ys = poly.map((p) => p.y);
       const top = Math.min(...ys);
       const bottom = Math.max(...ys);
-      if (bottom - top > 1) {
-        const grad = ctx.createLinearGradient(0, top, 0, bottom);
-        grad.addColorStop(0, rgbaToCss(shaded));
+      const gradTop = Math.min(top, 0);
+      const gradBottom = Math.max(bottom, height);
+      if (gradBottom - gradTop > 1) {
+        const grad = ctx.createLinearGradient(0, gradTop, 0, gradBottom);
+        // The stop positions follow the polygon, so the tint still tracks distance.
+        const far = Math.max(0, Math.min(1, (top - gradTop) / (gradBottom - gradTop)));
+        grad.addColorStop(0, rgbaToCss({ r: shaded.r * 0.55, g: shaded.g * 0.55, b: shaded.b * 0.55, a: shaded.a }));
+        grad.addColorStop(Math.max(0.001, far), rgbaToCss(shaded));
         grad.addColorStop(1, rgbaToCss({ r: shaded.r * 0.45, g: shaded.g * 0.45, b: shaded.b * 0.45, a: shaded.a }));
         ctx.fillStyle = grad;
       } else {
@@ -457,6 +469,22 @@ function drawScene3D(ctx: Ctx, src: Record<string, any>, width: number, height: 
     ctx.restore();
   }
   void width;
+}
+
+/** Project a camera-space point, rejecting only what is behind the near threshold. */
+function projectAt(
+  p: number[],
+  eye: number[],
+  forward: number[],
+  right: number[],
+  up: number[],
+  focal: number,
+  near: number,
+): { x: number; y: number } | null {
+  const rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+  const z = dot(rel, forward);
+  if (z <= near) return null;
+  return { x: (dot(rel, right) / z) * focal, y: -(dot(rel, up) / z) * focal };
 }
 
 /**
