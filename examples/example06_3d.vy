@@ -38,7 +38,9 @@ composition Main() {
                                      roughness: 0.3, metalness: 0.1)
       },
       Mesh {
-        geometry: Geometry.plane(20, 20),
+        // 60 units: the camera orbits within 6-9 units of the origin, so a smaller
+        // plane shows its edge in frame and the horizon ends abruptly.
+        geometry: Geometry.plane(60, 60),
         material: Material.standard(color: Color.fromHex("#222233"),
                                      roughness: 0.9, metalness: 0.0),
         transform: Transform { position: Vec3(0, -1.5, 0),

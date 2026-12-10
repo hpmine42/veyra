@@ -263,9 +263,12 @@ let scene = Scene3D {
   meshes: [
     Mesh { geometry: Geometry.sphere(1.5), material: Material { color: Color.fromHex("#3d5a80") } },
     Mesh {
-      geometry: Geometry.plane(12, 12),
+      geometry: Geometry.plane(40, 40),
       material: Material { color: Color.fromHex("#1b263b") },
-      transform: Transform { position: Vec3(0, -1.5, 0) }
+      transform: Transform {
+        position: Vec3(0, -1.5, 0),
+        rotation3: Vec3(Angle.deg(-90), 0, 0)
+      }
     }
   ],
   lights: [
@@ -278,8 +281,20 @@ let scene = Scene3D {
 `Light.ambient` takes `(color, intensity)`. `Light.directional` takes
 `(color, intensity, dir)`. Both `color` and `intensity` are required.
 
-The renderer projects meshes as bounding shapes — it is a look, not a mesh
-rasteriser. Keep 3D simple: a sphere, a ground plane, a camera.
+`Geometry.sphere(r)`, `Geometry.box(w, h, d)` and `Geometry.plane(w, h)` keep
+their dimensions: the size you write is the size you get.
+
+Two rules decide whether a 3D scene looks right:
+
+- **A plane is vertical by default.** To make it a floor, rotate it -90° about x:
+  `rotation3: Vec3(Angle.deg(-90), 0, 0)`. Without that it stands upright.
+- **Make the floor big.** The camera usually sits 6–8 units away, so a 12-unit
+  plane has its far edge behind the camera and the ground disappears. Use 30–40.
+
+The renderer projects each mesh as a lit outline — a sphere is a shaded disc, a
+plane is a textured quad — not a mesh rasteriser with shadows. Depth order is
+resolved, so a floor behind a sphere stays behind it. Keep 3D to a sphere, a
+ground plane and a camera; a whole model is out of scope.
 
 ---
 
@@ -297,6 +312,9 @@ rasteriser. Keep 3D simple: a sphere, a ground plane, a camera.
 | text hidden behind the background | add the background track **first** |
 | `Mask.ellipse(0, 0, w, h)` meaning top-left | `x, y` is the **centre** |
 | animating `mask` geometry | masks are static — animate the clip instead |
+| a `Geometry.plane` used as a floor with no rotation | a plane is vertical by default — add `rotation3: Vec3(Angle.deg(-90), 0, 0)` |
+| a small floor (`Geometry.plane(12, 12)`) | the camera sits 6–8 units out, so the ground vanishes; use 30–40 |
+| moving a camera with `position: Vec3(…) at 0 s: …` | assign keyframes after construction: `cam.position = keyframes { at 0 s: … }` |
 
 Error codes you may see and what they mean:
 

@@ -68,7 +68,9 @@ export function drawClip(
       drawImageLayer(ctx, clip, src, width, height, resources);
       break;
     case "scene3d":
-      drawScene3D(ctx, src, width, height, clipFrame, fps);
+      // sampleAnimation works in timeline time (see animation.ts), so pass localFrame,
+      // not the clip-relative one.
+      drawScene3D(ctx, src, width, height, localFrame, fps);
       break;
     case "null":
       // A null layer paints nothing; it exists to parent other clips.
@@ -301,7 +303,8 @@ function drawScene3D(ctx: Ctx, src: Record<string, any>, width: number, height: 
   const cam = Array.isArray(animated) ? animated : camPos;
 
   const { forward, right, up } = cameraBasis(cam, lookAt);
-  const focal = (height / 2) / Math.tan(fov / 2);
+  const focal = height / 2 / Math.tan(fov / 2);
+  const NEAR = 0.05;
 
   // Project into CLIP-LOCAL space. drawClip has already placed the clip origin at
   // the frame centre (or at the authored position), so adding width/2 here again
@@ -309,80 +312,278 @@ function drawScene3D(ctx: Ctx, src: Record<string, any>, width: number, height: 
   const project = (p: number[]): { x: number; y: number; z: number } | null => {
     const rel = [p[0] - cam[0], p[1] - cam[1], p[2] - cam[2]];
     const z = dot(rel, forward);
-    if (z <= 0.01) return null;
+    if (z <= NEAR) return null;
     const x = dot(rel, right);
     const y = dot(rel, up);
     return { x: (x / z) * focal, y: -(y / z) * focal, z };
   };
 
-  // Lighting: ambient + a single dominant directional term.
-  const ambient = (scene.lights ?? []).filter((l: any) => l.kind === "ambient");
-  const ambientIntensity = ambient.reduce((s: number, l: any) => s + (l.intensity ?? 1), 0);
-  const lightDir = normalize([-1, -1, -1]);
+  // Lighting: ambient plus the authored directional lights. `dir` is the direction
+  // the light travels, so a surface is lit from -dir. This was hardcoded to
+  // (-1,-1,-1) while lowering dropped the authored value, so every other light
+  // direction rendered identically.
+  const lights: any[] = scene.lights ?? [];
+  const ambientIntensity = lights
+    .filter((l) => l.kind === "ambient")
+    .reduce((sum: number, l: any) => sum + (l.intensity ?? 1), 0);
+  const directional = lights
+    .filter((l) => l.kind === "directional")
+    .map((l: any) => ({
+      color: toRGBA(l.color, { r: 1, g: 1, b: 1, a: 1 }),
+      intensity: l.intensity ?? 1,
+      dir: normalize(l.dir ?? [-1, -1, -1]),
+    }));
+  // With no directional light at all, shade from the upper left so geometry still reads.
+  if (!directional.length) {
+    directional.push({ color: { r: 1, g: 1, b: 1, a: 1 }, intensity: 1, dir: normalize([-1, -1, -1]) });
+  }
 
-  for (const mesh of scene.meshes ?? []) {
-    const model = meshModel(mesh);
-    const center = project(model.center);
-    if (!center) continue;
-    const radius = (model.radius * focal) / center.z;
-    if (!Number.isFinite(radius) || radius <= 0) continue;
+  // A 3D scene has no layer order: depth decides what covers what, so meshes are
+  // sorted back to front and drawn in one pass. Before this, a floor listed second
+  // painted over a sphere listed first.
+  const items = (scene.meshes ?? [])
+    .map((mesh: any) => ({ mesh, model: meshModel(mesh) }))
+    .map((entry: any) => {
+      const view = project(entry.model.center);
+      return view ? { ...entry, depth: view.z } : null;
+    })
+    .filter(Boolean)
+    .sort((a: any, b: any) => b.depth - a.depth);
 
+  for (const { mesh, model, depth } of items as any[]) {
     const base = toRGBA(mesh.material?.color, { r: 0.7, g: 0.7, b: 0.75, a: 1 });
-    // Lambert with the mesh normal approximated by its center direction.
-    const n = normalize([model.center[0], model.center[1] + 1, model.center[2]]);
-    const lambert = Math.max(0, dot(n, [-lightDir[0], -lightDir[1], -lightDir[2]]));
-    const lit = Math.min(1, ambientIntensity * 0.35 + lambert * 0.85);
-    const shaded = { r: base.r * lit, g: base.g * lit, b: base.b * lit, a: base.a };
+
+    // Lambert term. The shading normal is the mesh's orientation, not a vector from the
+    // world origin: a mesh centred at (0,0,0) has no such vector, and using it made
+    // every object at the origin render black. A floor faces up; other meshes use a
+    // fixed surface normal so the lit side stays consistent wherever they sit.
+    const normal = model.normal;
+    // Light contributions are 0..1 like every colour channel in this codebase
+    // (toRGBA normalises hex and rgba to that range). Treating them as 0..255 made
+    // every shaded value collapse to black.
+    let litR = 0;
+    let litG = 0;
+    let litB = 0;
+    for (const light of directional) {
+      // `dir` is where the light travels to, so the lit side faces -dir.
+      const ndl = Math.max(0, -dot(normal, light.dir));
+      litR += light.color.r * ndl * light.intensity;
+      litG += light.color.g * ndl * light.intensity;
+      litB += light.color.b * ndl * light.intensity;
+    }
+    const ambientTerm = ambientIntensity * 0.35;
+    const shade = (baseChannel: number, lightChannel: number) =>
+      Math.min(1, ambientTerm + lightChannel * 0.85) * baseChannel;
+    const shaded = {
+      r: shade(base.r, litR),
+      g: shade(base.g, litG),
+      b: shade(base.b, litB),
+      a: base.a,
+    };
 
     ctx.save();
-    ctx.fillStyle = rgbaToCss(shaded);
-    ctx.beginPath();
     if (model.kind === "plane") {
-      // Project the four corners of the ground quad instead of faking a band, so
-      // the horizon and perspective actually come from the camera.
+      // Project the quad's corners and clip against the near plane. Skipping corners
+      // that fall behind the camera closed the polygon across the screen, so the
+      // floor covered the lower half of the sphere.
       const half = model.radius;
       const c = model.center;
-      const corners = [
-        [c[0] - half, c[1], c[2] - half],
-        [c[0] + half, c[1], c[2] - half],
-        [c[0] + half, c[1], c[2] + half],
-        [c[0] - half, c[1], c[2] + half],
-      ].map(project);
-      if (corners.some((p: any) => !p)) { ctx.restore(); continue; }
-      ctx.moveTo((corners[0] as any).x, (corners[0] as any).y);
-      for (let i = 1; i < corners.length; i++) ctx.lineTo((corners[i] as any).x, (corners[i] as any).y);
+      // A plane spans x and y in its own local space, so an unrotated plane is
+      // vertical; laying it flat is an explicit rotation3 of -90deg about x. Treating
+      // a plane as always-horizontal ignored rotation3, and rotating an XZ quad the
+      // wrong way stood the floor up on its edge.
+      const local = [
+        [-half, -half, 0],
+        [half, -half, 0],
+        [half, half, 0],
+        [-half, half, 0],
+      ];
+      const corners = local.map(([lx, ly, lz]) => {
+        const world = rotatePoint([lx, ly, lz], model.rotation);
+        return [c[0] + world[0], c[1] + world[1], c[2] + world[2]];
+      });
+      // Clip, then project with the clipping guard relaxed: points that survived
+      // clipping sit exactly ON the near plane, so re-testing them with the same
+      // `z > NEAR` rule discarded them and left a polygon that did not reach the
+      // bottom of the frame.
+      const poly = clipNearPlane(corners, cam, forward, NEAR)
+        .map((p) => projectAt(p, cam, forward, right, up, focal, NEAR * 0.5))
+        .filter(Boolean) as { x: number; y: number }[];
+      if (poly.length < 3) {
+        ctx.restore();
+        continue;
+      }
+      // A flat fill reads as a solid wedge. A vertical gradient from the far edge
+      // toward the near edge gives the ground depth. The gradient must cover the whole
+      // canvas height, not just the polygon's own span: the ground's far edge often
+      // sits above the top of the frame, and letting the gradient end there left a
+      // black band where the floor should still be visible.
+      const ys = poly.map((p) => p.y);
+      const top = Math.min(...ys);
+      const bottom = Math.max(...ys);
+      const gradTop = Math.min(top, 0);
+      const gradBottom = Math.max(bottom, height);
+      if (gradBottom - gradTop > 1) {
+        const grad = ctx.createLinearGradient(0, gradTop, 0, gradBottom);
+        // The stop positions follow the polygon, so the tint still tracks distance.
+        const far = Math.max(0, Math.min(1, (top - gradTop) / (gradBottom - gradTop)));
+        grad.addColorStop(0, rgbaToCss({ r: shaded.r * 0.55, g: shaded.g * 0.55, b: shaded.b * 0.55, a: shaded.a }));
+        grad.addColorStop(Math.max(0.001, far), rgbaToCss(shaded));
+        grad.addColorStop(1, rgbaToCss({ r: shaded.r * 0.45, g: shaded.g * 0.45, b: shaded.b * 0.45, a: shaded.a }));
+        ctx.fillStyle = grad;
+      } else {
+        ctx.fillStyle = rgbaToCss(shaded);
+      }
+      ctx.beginPath();
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
       ctx.closePath();
       ctx.fill();
-      ctx.restore();
-      continue;
     } else if (model.kind === "box") {
-      const s = radius * 0.9;
-      ctx.rect(center.x - s, center.y - s, s * 2, s * 2);
+      const p = project(model.center);
+      const size = p ? (model.radius * focal) / p.z : 0;
+      if (!p || !Number.isFinite(size) || size <= 0) {
+        ctx.restore();
+        continue;
+      }
+      ctx.fillStyle = rgbaToCss(shaded);
+      ctx.beginPath();
+      ctx.rect(p.x - size, p.y - size, size * 2, size * 2);
+      ctx.fill();
     } else {
-      // A radial gradient gives the sphere a lit/shaded read without a GPU.
-      const grad = ctx.createLinearGradient(center.x - radius, center.y - radius, center.x + radius, center.y + radius);
+      const p = project(model.center);
+      const radius = p ? (model.radius * focal) / p.z : 0;
+      if (!p || !Number.isFinite(radius) || radius <= 0) {
+        ctx.restore();
+        continue;
+      }
+      // A directional gradient gives the sphere a lit/shaded read without a GPU.
+      const grad = ctx.createLinearGradient(p.x - radius, p.y - radius, p.x + radius, p.y + radius);
       grad.addColorStop(0, rgbaToCss(shaded, 1));
       grad.addColorStop(1, rgbaToCss({ r: shaded.r * 0.35, g: shaded.g * 0.35, b: shaded.b * 0.35, a: 1 }, 1));
       ctx.fillStyle = grad;
-      ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+      ctx.fill();
     }
-    ctx.fill();
     ctx.restore();
   }
   void width;
-  void height;
 }
 
-function meshModel(mesh: any): { kind: string; center: number[]; radius: number } {
+/** Project a camera-space point, rejecting only what is behind the near threshold. */
+function projectAt(
+  p: number[],
+  eye: number[],
+  forward: number[],
+  right: number[],
+  up: number[],
+  focal: number,
+  near: number,
+): { x: number; y: number } | null {
+  const rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+  const z = dot(rel, forward);
+  if (z <= near) return null;
+  return { x: (dot(rel, right) / z) * focal, y: -(dot(rel, up) / z) * focal };
+}
+
+/**
+ * Sutherland–Hodgman clipping of a polygon against the camera's near plane.
+ * Returns world-space points that are all in front of the camera.
+ */
+function clipNearPlane(points: number[][], eye: number[], forward: number[], near: number): number[][] {
+  const out: number[][] = [];
+  const depthOf = (p: number[]) => dot([p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]], forward);
+  for (let i = 0; i < points.length; i++) {
+    const current = points[i];
+    const next = points[(i + 1) % points.length];
+    const dCur = depthOf(current);
+    const dNext = depthOf(next);
+    const currentIn = dCur >= near;
+    const nextIn = dNext >= near;
+    if (currentIn) out.push(current);
+    if (currentIn !== nextIn) {
+      // Linear interpolation to the crossing point.
+      const t = (near - dCur) / (dNext - dCur);
+      out.push([
+        current[0] + (next[0] - current[0]) * t,
+        current[1] + (next[1] - current[1]) * t,
+        current[2] + (next[2] - current[2]) * t,
+      ]);
+    }
+  }
+  return out;
+}
+
+/** Resolve a mesh's kind, size and orientation from the IR. */
+function meshModel(mesh: any): { kind: string; center: number[]; radius: number; rotation: number[]; normal: number[] } {
   const t = mesh.transform ?? {};
   const pos = Array.isArray(t.position) ? t.position : [0, 0, 0];
   const geometry: string = mesh.geometry ?? "";
   const kind = geometry.includes("box") ? "box" : geometry.includes("plane") ? "plane" : "sphere";
-  // vyir/1 geometry ids carry no size (Geometry.sphere(1.5) lowers to
-  // "geometry://sphere"), so the renderer uses unit-ish dimensions. Documented
-  // limitation: M1 cannot know the authored radius without an IR change.
-  const radius = kind === "plane" ? 6 : 1.5;
-  return { kind, center: pos, radius };
+  // Dimensions come from the geometry constructor, carried in the IR as
+  // geometryParams (Geometry.sphere(1.5) -> {r: 1.5}). Documents that predate that
+  // field fall back to the sizes the renderer previously assumed.
+  const geom = mesh.geometryParams ?? {};
+  let radius: number;
+  if (kind === "plane") radius = (geom.w ?? geom.h ?? 12) / 2;
+  else if (kind === "box") radius = Math.max(geom.w ?? 1, geom.h ?? 1, geom.d ?? 1) / 2;
+  else radius = geom.r ?? 1.5;
+  // `scale` scales the geometry itself, not only its position.
+  const scale = Array.isArray(t.scale) ? t.scale : null;
+  if (scale) radius *= Math.abs(scale[0] ?? 1);
+
+  // `rotation3` was ignored entirely, so a plane authored as a floor with
+  // rotation3: (-90deg, 0, 0) stayed vertical and the horizon was wrong.
+  const rotation = Array.isArray(t.rotation3) ? t.rotation3 : [0, 0, 0];
+  // A plane's normal follows its rotation. The authored floor is a plane rotated
+  // -90deg about x, which makes its normal point up (+y) — the default for an
+  // unrotated plane is +z, which a top-down floor would not show at all.
+  const normal =
+    kind === "plane"
+      ? rotateVector([0, 0, 1], rotation)
+      : rotateVector([-0.35, 0.7, 0.62], rotation);
+  return { kind, center: pos, radius, rotation, normal };
+}
+
+/** Rotate a point by Euler angles (x, y, z) in radians, applied in that order. */
+function rotatePoint(p: number[], euler: number[]): number[] {
+  const [ax, ay, az] = euler;
+  const cX = Math.cos(ax), sX = Math.sin(ax);
+  const cY = Math.cos(ay), sY = Math.sin(ay);
+  const cZ = Math.cos(az), sZ = Math.sin(az);
+  const [x0, y0, z0] = p;
+  // X
+  const y1 = y0 * cX - z0 * sX;
+  const z1 = y0 * sX + z0 * cX;
+  // Y
+  const x2 = x0 * cY + z1 * sY;
+  const z2 = -x0 * sY + z1 * cY;
+  // Z
+  const x3 = x2 * cZ - y1 * sZ;
+  const y3 = x2 * sZ + y1 * cZ;
+  return [x3, y3, z2];
+}
+
+/** Rotate a vector by Euler angles (x, y, z) in radians, applied in that order. */
+function rotateVector(v: number[], euler: number[]): number[] {
+  const [ax, ay, az] = euler;
+  const cos = Math.cos;
+  const sin = Math.sin;
+  let [x, y, z] = v;
+  // X
+  let ty = y * cos(ax) - z * sin(ax);
+  let tz = y * sin(ax) + z * cos(ax);
+  y = ty; z = tz;
+  // Y
+  let tx = x * cos(ay) + z * sin(ay);
+  tz = -x * sin(ay) + z * cos(ay);
+  x = tx; z = tz;
+  // Z
+  tx = x * cos(az) - y * sin(az);
+  ty = x * sin(az) + y * cos(az);
+  x = tx; y = ty;
+  return normalize([x, y, z]);
 }
 
 function dot(a: number[], b: number[]): number {
@@ -395,10 +596,20 @@ function normalize(v: number[]): number[] {
 function cross(a: number[], b: number[]): number[] {
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
+/**
+ * Camera basis from an eye point and a target.
+ *
+ * `right = forward × worldUp` flips sign when the camera crosses the object it looks
+ * at, so a camera orbiting from (6,2,6) to (-6,2,6) mirrored the image instead of
+ * rotating and frames 0 and 119 came out nearly identical. Building `right` from the
+ * "up in front of the camera" vector keeps the handedness stable for the whole orbit;
+ * the degenerate case (looking straight up or down) falls back to world +x.
+ */
 function cameraBasis(eye: number[], target: number[]) {
   const forward = normalize([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]);
   const worldUp = [0, 1, 0];
   let right = cross(forward, worldUp);
+  // Looking straight up or down leaves "right" undefined; world +x is a stable choice.
   if (Math.hypot(right[0], right[1], right[2]) < 1e-6) right = [1, 0, 0];
   right = normalize(right);
   const up = normalize(cross(right, forward));

@@ -383,6 +383,41 @@ class Lower {
     return Math.max(1, Math.round(seconds * fps));
   }
 
+  /** Vec3 literal or array -> [x, y, z]. */
+  private toVec3(v: IRValue): number[] | undefined {
+    if (v.kind === "vec") {
+      const values = (v as any).values as number[];
+      return [values[0] ?? 0, values[1] ?? 0, values[2] ?? 0];
+    }
+    if (v.kind === "array") {
+      const items = (v as any).items as IRValue[];
+      return [this.toNumber(items[0]), this.toNumber(items[1]), this.toNumber(items[2])];
+    }
+    return undefined;
+  }
+
+  /**
+   * Named arguments of a Geometry constructor, in the order the stdlib declares them.
+   * Returns undefined for parameterless geometries (Geometry.fromModel) so the IR stays
+   * compact for the common case.
+   */
+  private geometryParams(kind: string, args: IRValue[]): Record<string, number> | undefined {
+    const names: Record<string, string[]> = {
+      sphere: ["r"],
+      box: ["w", "h", "d"],
+      plane: ["w", "h"],
+      cylinder: ["r", "h"],
+      torus: ["r", "tube"],
+    };
+    const keys = names[kind];
+    if (!keys || !args.length) return undefined;
+    const params: Record<string, number> = {};
+    keys.forEach((name, i) => {
+      if (args[i] !== undefined) params[name] = this.toNumber(args[i]);
+    });
+    return Object.keys(params).length ? params : undefined;
+  }
+
   private toNumber(v: IRValue): number {
     if (v.kind === "number" || v.kind === "duration" || v.kind === "rate" || v.kind === "angle" || v.kind === "byterate") return v.value;
     if (v.kind === "bool") return v.value ? 1 : 0;
@@ -580,7 +615,7 @@ class Lower {
         .map((i) => {
           if (i.kind === "mesh") return i.value;
           if (i.kind === "object") return this.toMesh({
-            geometry: { kind: "string", value: String((i as any).fields.geometry ?? "geometry://box") },
+            geometry: (i as any).fields.geometry ?? ({ kind: "string", value: "geometry://box" } as IRValue),
             material: { kind: "object", fields: (i as any).fields.material ?? {} } as IRValue,
             ...((i as any).fields.transform ? { transform: (i as any).fields.transform as IRValue } : {}),
           });
@@ -592,13 +627,16 @@ class Lower {
   }
 
   private toMesh(fv: Record<string, IRValue>): MeshIR {
-    const geometry = fv.geometry?.kind === "string" ? fv.geometry.value : "geometry://box";
+    const g: any = fv.geometry;
+    const geometry = g?.kind === "string" || g?.kind === "geometry" ? g.value : "geometry://box";
     const material: MaterialIR = fv.material?.kind === "material"
       ? fv.material.value
       : fv.material?.kind === "object"
         ? this.toMaterial({ kind: "standard" }, { ...fv.material.fields } as Record<string, IRValue>)
         : {};
-    return { geometry, material, transform: fv.transform?.kind === "transform" ? fv.transform.value : undefined };
+    const mesh: MeshIR = { geometry, material, transform: fv.transform?.kind === "transform" ? fv.transform.value : undefined };
+    if (g?.kind === "geometry" && g.params) (mesh as any).geometryParams = g.params;
+    return mesh;
   }
 
   private toMaterial(base: Partial<MaterialIR>, fv: Record<string, IRValue>): MaterialIR {
@@ -838,12 +876,26 @@ class Lower {
     // geometry / 3D
     if (key.startsWith("Geometry.")) {
       const g = key.split(".")[1].toLowerCase();
+      // Carry the authored dimensions. Flattening Geometry.sphere(1.5) to
+      // "geometry://sphere" loses the radius, which forced the renderer to invent a
+      // size for every sphere — the 3D sample cannot be rendered faithfully without it.
+      const params = this.geometryParams(g, args);
+      if (params) {
+        return { kind: "geometry", value: `geometry://${g}`, params } as any;
+      }
       return { kind: "string", value: `geometry://${g}` } as any;
     }
     if (key.startsWith("Light.")) {
       const lk = key.split(".")[1].toLowerCase();
       const kind = lk === "ambient" ? "ambient" : lk === "directional" ? "directional" : lk === "point" ? "point" : "spot";
       const light: LightIR = { kind, color: args[0] ? this.strip(args[0]) as ColorIR : undefined, intensity: args[1] ? this.toNumber(args[1]) : 1 };
+      // `dir` is declared in the stdlib signature but was never written to the IR, so
+      // every directional light silently rendered as if it pointed at -1,-1,-1.
+      const dir = args[2] ? this.toVec3(args[2]) : undefined;
+      if (dir) (light as any).dir = dir;
+      // Point/spot lights take a position as their third argument instead.
+      const position = args[2] && kind !== "directional" ? this.toVec3(args[2]) : undefined;
+      if (position) (light as any).position = position;
       return { kind: "light", value: light };
     }
     if (key.startsWith("Material.")) {
@@ -855,7 +907,17 @@ class Lower {
       return { kind: "material", value: mat };
     }
     if (key === "Mesh") {
-      const mesh: MeshIR = { geometry: this.strip(args[0]) as string, material: args[1] ? (args[1] as any).value : {}, transform: args[2]?.kind === "transform" ? (args[2] as any).value : undefined };
+      const geometryArg: any = args[0];
+      const mesh: MeshIR = {
+        geometry: this.strip(geometryArg) as string,
+        material: args[1] ? (args[1] as any).value : {},
+        transform: args[2]?.kind === "transform" ? (args[2] as any).value : undefined,
+      };
+      // Geometry.sphere(1.5) yields {kind:"geometry", value:"geometry://sphere",
+      // params:{r:1.5}}. Keep the params next to the id so a renderer can size the mesh.
+      if (geometryArg?.kind === "geometry" && geometryArg.params) {
+        (mesh as any).geometryParams = geometryArg.params;
+      }
       return { kind: "mesh", value: mesh };
     }
     if (key === "Camera") return { kind: "camera", value: this.toCamera(this.fieldsFromArgs(["position", "lookAt", "fov", "near", "far"], args, env, named)) };

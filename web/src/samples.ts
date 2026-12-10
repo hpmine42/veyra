@@ -236,9 +236,14 @@ composition Main() {
     meshes: [
       Mesh { geometry: Geometry.sphere(1.5), material: Material { color: Color.fromHex("#3d5a80") } },
       Mesh {
-        geometry: Geometry.plane(12, 12),
+        // 40 units wide, so the ground still fills the frame when the camera is close;
+        // a 12-unit floor left the horizon cutting through the middle of the sphere.
+        geometry: Geometry.plane(40, 40),
         material: Material { color: Color.fromHex("#1b263b") },
-        transform: Transform { position: Vec3(0, -1.5, 0) }
+        transform: Transform {
+          position: Vec3(0, -1.5, 0),
+          rotation3: Vec3(Angle.deg(-90), 0, 0)
+        }
       }
     ],
     lights: [
