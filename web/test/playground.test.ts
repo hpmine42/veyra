@@ -431,6 +431,38 @@ export fn B(): number { return 2 }`;
     console.log(`        a -> b -> a finished in ${elapsed} ms`);
   });
 
+  await check("every declaration in the stylesheet has a property", async () => {
+    // A regex replace once turned `border-radius: 8px` into a bare `var(--r-control)`
+    // line. Nothing caught it but the browser silently ignoring the rule, so the check
+    // lives here now.
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+
+    let depth = 0;
+    for (const ch of css) {
+      if (ch === "{") depth++;
+      else if (ch === "}" && --depth < 0) throw new Error("unbalanced closing brace");
+    }
+    if (depth !== 0) throw new Error(`${depth} unclosed block(s) in styles.css`);
+
+    const orphan = css.match(/^[ \t]+var\(--[^)]+\);?[ \t]*$/m);
+    if (orphan) throw new Error(`declaration without a property: ${orphan[0].trim()}`);
+
+    // The radius scale is a decision, not an accident: a hand-written file keeps to it.
+    const literal = [...css.matchAll(/border-radius:\s*(\d+px)/g)].map((m) => m[1]);
+    const tokens = [...css.matchAll(/--r-(?:chip|control|panel):\s*(\d+px)/g)].map((m) => m[1]);
+    const allowed = new Set(["0", "4px", "8px", "12px", "999px"]);
+    const strays = [...literal, ...tokens].filter((r) => !allowed.has(r));
+    if (strays.length) throw new Error(`radii outside the scale: ${strays.join(", ")}`);
+    // Named tokens only earn their place if the rules actually use them.
+    for (const token of ["chip", "control", "panel"]) {
+      if (!new RegExp(`var\\(--r-${token}\\)`).test(css)) {
+        throw new Error(`--r-${token} is declared but never used`);
+      }
+    }
+    console.log(`        balanced, no orphans, radii: ${[...new Set([...literal, ...tokens])].sort().join(" ")}`);
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   console.log("\nNot covered here (needs a real browser): Monaco rendering, worker boot, layout.");
   if (fail) process.exit(1);
