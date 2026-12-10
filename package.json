@@ -23,12 +23,12 @@
     "verify:install": "node scripts/verify-install.mjs"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "^0.1.80",
     "@types/node": "^22.10.0",
     "ajv": "^8.12.0",
+    "monaco-editor": "^0.58.0",
     "tsx": "^4.7.0",
     "typescript": "^5.4.0",
-    "@napi-rs/canvas": "^0.1.80",
-    "vite": "^8.4.2",
-    "monaco-editor": "^0.58.0"
+    "vite": "^8.4.2"
   }
 }

@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compile, makeNullLoader } from "../packages/compiler/src/index.ts";
+import { compile, makeNullLoader, makeLoaderFromResolver } from "../packages/compiler/src/index.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const doc = readFileSync(resolve(ROOT, "SKILL.md"), "utf8");
@@ -46,8 +46,11 @@ function veyraBlocks(markdown: string): Block[] {
  * The sequence example deliberately shows three compositions without a project
  * block, and it still has to compile as a whole file.
  */
+// A block counts as a standalone program when it declares a project or a composition —
+// including an `export composition`, which is how a library module starts.
 const isProgram = (body: string) =>
-  /(^|\n)\s*project\s+"/.test(body) || /(^|\n)\s*composition\s+\w+\s*\(/.test(body);
+  /(^|\n)\s*project\s+"/.test(body) ||
+  /(^|\n)\s*(export\s+)?composition\s+\w+\s*\(/.test(body);
 
 /** Snippets that are fragments by design (a track, a layer, a call). */
 const fragmentNeeds: Record<string, string> = {
@@ -117,6 +120,20 @@ const blocks = veyraBlocks(doc);
 const programs = blocks.filter((b) => isProgram(b.body));
 const fragments = blocks.filter((b) => !isProgram(b.body));
 
+/**
+ * Multi-file examples: blocks that begin with `// name.vy`. They are compiled together
+ * as one project, because the importing file is meaningless on its own — that is the
+ * whole point of the section they appear in.
+ */
+function fileLabel(body: string): string | null {
+  const first = body.trimStart().split("\n")[0] ?? "";
+  const m = first.match(/^\/\/\s*([\w.-]+\.vy)\s*(?:—|--|$)/);
+  return m ? m[1] : null;
+}
+
+const multiFile = programs.filter((b) => fileLabel(b.body));
+const singleFile = programs.filter((b) => !fileLabel(b.body));
+
 console.log("\nSKILL.md accuracy");
 console.log(`  ${blocks.length} veyra blocks: ${programs.length} complete programs, ${fragments.length} fragments`);
 
@@ -124,11 +141,38 @@ test("the skill file contains at least one complete program", () => {
   if (!programs.length) throw new Error("no complete program found in SKILL.md");
 });
 
-for (const block of programs) {
+for (const block of singleFile) {
   test(`complete program at line ${block.startLine} compiles`, () => {
     const errs = errorCodes(block.body);
     if (errs.length) {
       throw new Error(errs.map((e) => `${e.code} at line ${e.line}: ${e.message}`).join("\n        "));
+    }
+  });
+}
+
+if (multiFile.length) {
+  // Resolve imports the way the playground does: by file name, relative paths allowed.
+  const files = new Map<string, string>();
+  for (const block of multiFile) files.set(fileLabel(block.body)!, block.body);
+  const entry = [...files.keys()].find((n) => {
+    const body = files.get(n)!;
+    if (/\bproject\s+"/.test(body)) {
+      // An importing file is the entry point; a library declares no project... unless
+      // it does, in which case the one being imported FROM is the entry.
+      return ![...files.values()].some((other) => other.includes(`"./${n}"`) || other.includes(`"${n}"`));
+    }
+    return false;
+  }) ?? [...files.keys()][0];
+
+  test(`multi-file example compiles as one project (${[...files.keys()].join(" + ")})`, () => {
+    const loader = makeLoaderFromResolver((path: string) => {
+      const bare = path.replace(/^\.\//, "");
+      return files.get(bare) ?? files.get(path) ?? null;
+    });
+    const res = compile(files.get(entry)!, entry, loader, false);
+    const errs = res.diagnostics.filter((d) => d.severity === "error");
+    if (errs.length) {
+      throw new Error(errs.map((e) => `${e.code} at line ${e.span?.startLine}: ${e.message}`).join("\n        "));
     }
   });
 }

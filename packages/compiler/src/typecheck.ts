@@ -104,7 +104,14 @@ export class Checker {
       if (info) {
         for (const n of info.names) { into.add(n); this.userFuncs.set(n, info.funcs.get(n) ?? { params: [], ret: "unknown" }); }
       } else {
-        this.warn("IMPORT_UNRESOLVED", `Could not resolve module '${d.from}'`, d.span);
+        // An error, not a warning: a missing module means the composition the program
+        // calls either does not exist or is not what the author wrote. Letting it
+        // through produced programs that compile and then render something else.
+        this.err(
+          "IMPORT_UNRESOLVED",
+          `Could not resolve module '${d.from}' — the path is relative to the importing file and must include .vy`,
+          d.span,
+        );
       }
     }
     // namespace imports (import veyra.core) rely on STDLIB qualified funcs; no extra symbols needed.

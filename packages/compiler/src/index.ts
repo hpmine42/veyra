@@ -56,17 +56,29 @@ export function describeExports(prog: Program): ModuleInfo {
 export function makeLoaderFromResolver(
   resolveSource: (importPath: string, fromFile: string) => string | null,
 ): ModuleLoader {
+  // Parsed modules are cached per loader, keyed by path AND by the source text that
+  // produced them. The cache used to be module-global and keyed by path alone, so
+  // editing an imported file and recompiling kept serving the first version — in an
+  // editor that is the difference between working and lying.
+  const parsed = new Map<string, { source: string; program: Program }>();
+
   return (importPath: string, fromFile: string): ModuleInfo | null => {
     if (!importPath.endsWith(".vy")) return null;
     const key = `${fromFile}::${importPath}`;
-    const cached = modulePrograms.get(key);
-    if (cached) return describeExports(cached);
     const src = resolveSource(importPath, fromFile);
     if (src === null) return null;
+
+    const cached = parsed.get(key);
+    if (cached && cached.source === src) {
+      modulePrograms.set(key, cached.program);
+      return describeExports(cached.program);
+    }
+
     try {
       const tokens = lex(src, key);
       const parser = new Parser(tokens, key);
       const prog = parser.parse();
+      parsed.set(key, { source: src, program: prog });
       modulePrograms.set(key, prog);
       return describeExports(prog);
     } catch {

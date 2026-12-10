@@ -54,6 +54,49 @@ Imports are chosen by what you use:
 | Effects | `veyra.effects` |
 | Scene3D, camera, meshes, lights | `veyra.three` |
 
+### Several files
+
+A program can be split across files. Export from one, import in another:
+
+```veyra
+// lib.vy — a composition other files can use
+import veyra.core
+import veyra.timeline
+import veyra.video
+
+export composition Card(fill: string) {
+  let tl = Timeline { frameRate: 30 fps, duration: 1 s }
+  let t = tl.addTrack(kind: TrackKind.Video, name: "bg")
+  t.add(SolidLayer { color: Color.fromHex(fill), start: 0 s, duration: 1 s })
+  return tl
+}
+```
+
+```veyra
+// main.vy — uses it
+import veyra.core
+import veyra.timeline
+import veyra.video
+import { Card } from "./lib.vy"
+
+project "Cards" {
+  resolution: 1280 x 720
+  frameRate: 30 fps
+  main: Main()
+}
+
+composition Main() {
+  return Sequence { frameRate: 30 fps, compositions: [Card("#3d5a80"), Card("#e0a500")] }
+}
+```
+
+The path is **relative to the importing file**, is a string, and must end in `.vy`.
+A missing file is a compile error (`IMPORT_UNRESOLVED`), not a warning.
+
+Most programs should stay in **one file**. Split only when the same composition is
+reused in several projects, or when one file passes a few hundred lines. A single
+file is what fits in an answer and what a reader can follow.
+
 ---
 
 ## 2. Layers
