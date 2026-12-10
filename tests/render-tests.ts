@@ -324,10 +324,81 @@ export const renderTests: RenderTest[] = [
       const cx = (minX + maxX) / 2;
       const cy = (minY + maxY) / 2;
       assert(near(cx, width / 2, 6), `sphere centre x was ${cx}, expected ${width / 2}`);
-      // The camera looks slightly down at the origin, so the sphere sits just above centre.
-      assert(cy < height / 2 && cy > height / 4, `sphere centre y was ${cy}, expected upper-middle`);
+      // The camera looks exactly at the origin, so the sphere is centred in the frame.
+      // This assertion used to allow only an "upper-middle" position; it passed with a
+      // camera basis whose `up` vector had the wrong sign, which cancelled the offset.
+      // With a right-handed basis the centre projects to exactly y = height/2.
+      assert(near(cy, height / 2, 6), `sphere centre y was ${cy}, expected ${height / 2}`);
       const radius = (maxX - minX) / 2;
       assert(radius > 120 && radius < 260, `sphere radius was ${radius}, expected ~198px`);
+    },
+  },
+  {
+    name: "render: 3D geometry keeps its authored size",
+    run() {
+      // Geometry.sphere(1.5) used to lower to "geometry://sphere" with no dimensions,
+      // so every sphere rendered at a hardcoded radius no matter what was authored.
+      const ir = build("examples/example06_3d.vy");
+      const scene: any = (ir as any).compositions["composition://main"].timeline.tracks[0].clips[0].source.scene;
+      const sphere = scene.meshes.find((m: any) => m.geometry === "geometry://sphere");
+      const plane = scene.meshes.find((m: any) => m.geometry === "geometry://plane");
+      assert(sphere?.geometryParams?.r === 1.5, `sphere radius in IR was ${JSON.stringify(sphere?.geometryParams)}, expected {r: 1.5}`);
+      assert(plane?.geometryParams?.w === 20, `plane width in IR was ${JSON.stringify(plane?.geometryParams)}, expected w: 20`);
+    },
+  },
+  {
+    name: "render: a directional light keeps its authored direction",
+    run() {
+      // stdlib declared `dir` but lowering dropped it, so the renderer hardcoded a
+      // direction and every light rendered as if it pointed at (-1,-1,-1).
+      const ir = build("examples/example06_3d.vy");
+      const scene: any = (ir as any).compositions["composition://main"].timeline.tracks[0].clips[0].source.scene;
+      const dir = scene.lights.find((l: any) => l.kind === "directional");
+      assert(Array.isArray(dir?.dir), `directional light has no dir: ${JSON.stringify(dir)}`);
+      assert(dir.dir[0] === -1 && dir.dir[1] === -1 && dir.dir[2] === -1, `dir was ${JSON.stringify(dir.dir)}`);
+    },
+  },
+  {
+    name: "render: a rotated ground plane lies flat instead of standing up",
+    run() {
+      // A plane spans x and y locally, so its floor form is an explicit -90deg rotation
+      // about x. Ignoring rotation3 left the floor vertical, and rotating the wrong
+      // way stood it on its edge across the frame.
+      const ir = build("examples/example06_3d.vy");
+      const { data, width, height } = render(ir, 60);
+      // The floor covers the bottom of the frame but must not reach the top: a vertical
+      // plane would fill a band on one side instead.
+      const floorAt = (y: number) => {
+        let hits = 0;
+        for (let x = 0; x < width; x += 4) {
+          const [r, g, b] = px(data, width, x, y);
+          if (r > 8 && r < 60 && b > 20 && b < 70 && Math.abs(b - r) < 40) hits++;
+        }
+        return hits / (width / 4);
+      };
+      assert(floorAt(height - 10) > 0.9, `bottom of frame should be floor, coverage was ${floorAt(height - 10)}`);
+      assert(floorAt(Math.floor(height * 0.08)) < 0.2, `top of frame should be sky, coverage was ${floorAt(Math.floor(height * 0.08))}`);
+    },
+  },
+  {
+    name: "render: an animated camera actually moves the view",
+    run() {
+      // The camera animation was sampled with clip-relative frames and the basis
+      // flipped handedness mid-orbit, so frames 0 and 119 came out nearly identical.
+      const ir = build("examples/example06_3d.vy");
+      // Frames 0 and 120 are the two ends of the first camera leg: (6,2,6) and
+      // (-6,2,6), mirrored about the origin. The sphere is centred from both, so they
+      // are legitimately near-identical — picking them as "before/after" would test
+      // symmetry, not motion. Frame 180 has the camera at (-3,3,7.5): higher and off to
+      // one side, which must look different.
+      const a = render(ir, 0);
+      const b = render(ir, 180);
+      let changed = 0;
+      for (let i = 0; i < a.data.length; i += 4) {
+        if (Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) > 12) changed++;
+      }
+      const ratio = changed / (a.width * a.height);
+      assert(ratio > 0.03, `only ${(ratio * 100).toFixed(1)}% of pixels changed between frames 0 and 180`);
     },
   },
   {
