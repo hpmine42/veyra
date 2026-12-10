@@ -306,6 +306,131 @@ composition Main() { let tl = Sequence { frameRate: 30 fps, compositions: [Card(
     console.log(`        ${first} then ${second} — the edit is visible`);
   });
 
+  await check("text files are imported as source, binary files are refused", async () => {
+    // Reported from use: a program saved as .txt was rejected outright, even though the
+    // file picker said text was fine. The suffix is a convention, not a format.
+    const { asVeyraName } = await import("../src/files.ts");
+
+    const cases: Array<[string, string | null]> = [
+      ["scene.vy", "scene.vy"],
+      ["Scene.TXT", "Scene.vy"],
+      ["notes.md", "notes.vy"],
+      ["program", "program.vy"],
+      ["script.vy.txt", "script.vy"],
+      ["shot.png", null],
+      ["archive.tar.gz", null],
+    ];
+    for (const [input, expected] of cases) {
+      const got = asVeyraName(input);
+      if (got !== expected) throw new Error(`${input}: expected ${expected}, got ${got}`);
+    }
+    console.log("        7 names: text and extensionless accepted, binaries refused");
+  });
+
+  await check("importing the same file twice keeps both copies", async () => {
+    const { freeName } = await import("../src/files.ts");
+    const taken = new Set(["scene.vy", "scene.2.vy"]);
+    const name = freeName("scene.vy", (n) => taken.has(n));
+    if (name !== "scene.3.vy") throw new Error(`expected scene.3.vy, got ${name}`);
+    if (taken.has(name)) throw new Error("the free name was already taken");
+
+    const fresh = freeName("other.vy", (n) => taken.has(n));
+    if (fresh !== "other.vy") throw new Error(`an unused name must be kept as-is, got ${fresh}`);
+    console.log("        scene.vy -> scene.3.vy, other.vy unchanged");
+  });
+
+  await check("the import button says what it accepts", async () => {
+    // The folder icon alone never told anyone that .txt works; that was the report.
+    const { readFileSync } = await import("node:fs");
+    const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    const button = html.match(/<button id="open-files"[\s\S]*?<\/button>/)?.[0] ?? "";
+    if (!/>\s*Open\s*</.test(button)) throw new Error("the open button needs a visible label");
+    if (!/\.txt/.test(button)) throw new Error("the button must mention .txt in its title");
+    if (!/\.txt/.test(main.split("input.accept")[1]?.slice(0, 60) ?? "")) {
+      throw new Error("the file input must accept .txt");
+    }
+    console.log("        button labelled, input accepts .txt");
+  });
+
+  await check("tabs sit flush in the header instead of floating in it", async () => {
+    // Reported from a screenshot: the global button radius made each tab a rounded pill
+    // inside a 34px head, which read as loose chips rather than a tab strip.
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+    const rule = (sel: string) => {
+      const m = css.match(new RegExp(`(^|\\n)\\${sel}\\s*{([^}]*)}`));
+      return m?.[2] ?? "";
+    };
+    const tab = rule(".tab");
+    if (!/border-radius:\s*0/.test(tab)) throw new Error(".tab must override the button radius");
+    if (/height:\s*30px/.test(tab)) throw new Error(".tab should fill the head, not sit at 30px");
+    if (/border-bottom:\s*2px/.test(tab)) throw new Error("a 2px underline on a 34px head reads heavy");
+    if (!/border-bottom:\s*1px/.test(tab)) throw new Error(".tab needs a hairline rule");
+    console.log("        square tabs, full head height, 1px rule");
+  });
+
+  await check("a type error inside an imported file is reported, with its own file name", async () => {
+    // Found while building the multi-file view: the checker only walked the entry file,
+    // so `colour:` instead of `color:` in a library compiled with zero diagnostics and
+    // then rendered a blank solid. Silent wrongness is worse than a rejected program.
+    const { compile, makeLoaderFromResolver } = await import("../../packages/compiler/src/index.ts");
+
+    const lib = `import veyra.core
+import veyra.video
+import veyra.timeline
+
+export composition Card(fill: string) {
+  let tl = Timeline { frameRate: 30 fps, duration: 1 s }
+  let t = tl.addTrack(kind: TrackKind.Video, name: "bg")
+  t.add(SolidLayer { colour: Color.fromHex(fill), start: 0 s, duration: 1 s })
+  return tl
+}`;
+    const main = `import veyra.core
+import veyra.video
+import veyra.timeline
+import { Card } from "./lib.vy"
+
+project "P" {
+  resolution: 640 x 360
+  frameRate: 30 fps
+  main: Main()
+}
+
+composition Main() {
+  return Card("#3d5a80")
+}`;
+    const files: Record<string, string> = { "lib.vy": lib, "playground.vy": main };
+    const loader = makeLoaderFromResolver((p: string) => files[p.replace(/^\.\//, "").split("/").pop()!] ?? null);
+    const res = compile(main, "playground.vy", loader, false);
+
+    const bad = res.diagnostics.find((d) => d.code === "UNKNOWN_FIELD");
+    if (!bad) throw new Error("a typo in an imported file must not compile silently");
+    if (bad.severity !== "error") throw new Error("it must be an error, not a warning");
+    if (!bad.span?.file?.endsWith("lib.vy")) {
+      throw new Error(`the span should name lib.vy, got ${JSON.stringify(bad.span?.file)}`);
+    }
+    console.log(`        UNKNOWN_FIELD in ${bad.span.file} line ${bad.span.startLine} — caught`);
+  });
+
+  await check("mutually importing files terminate", async () => {
+    // The recursive module check needs a guard; two files importing each other is the
+    // obvious way to make it spin forever.
+    const { compile, makeLoaderFromResolver } = await import("../../packages/compiler/src/index.ts");
+    const a = `import { B } from "./b.vy"
+export fn A(): number { return 1 }`;
+    const b = `import { A } from "./a.vy"
+export fn B(): number { return 2 }`;
+    const files: Record<string, string> = { "a.vy": a, "b.vy": b };
+    const loader = makeLoaderFromResolver((p: string) => files[p.replace(/^\.\//, "")] ?? null);
+
+    const started = Date.now();
+    compile(a, "a.vy", loader, false);
+    const elapsed = Date.now() - started;
+    if (elapsed > 2000) throw new Error(`a cycle took ${elapsed} ms — the visit guard is missing`);
+    console.log(`        a -> b -> a finished in ${elapsed} ms`);
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   console.log("\nNot covered here (needs a real browser): Monaco rendering, worker boot, layout.");
   if (fail) process.exit(1);

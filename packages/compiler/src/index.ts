@@ -71,16 +71,16 @@ export function makeLoaderFromResolver(
     const cached = parsed.get(key);
     if (cached && cached.source === src) {
       modulePrograms.set(key, cached.program);
-      return describeExports(cached.program);
+      return { ...describeExports(cached.program), program: cached.program, file: importPath };
     }
 
     try {
-      const tokens = lex(src, key);
-      const parser = new Parser(tokens, key);
+      const tokens = lex(src, importPath);
+      const parser = new Parser(tokens, importPath);
       const prog = parser.parse();
       parsed.set(key, { source: src, program: prog });
       modulePrograms.set(key, prog);
-      return describeExports(prog);
+      return { ...describeExports(prog), program: prog, file: importPath };
     } catch {
       return null;
     }

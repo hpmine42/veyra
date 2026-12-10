@@ -174,6 +174,18 @@ export const IDE_DEFAULTS: editor.IStandaloneThemeData = {
     "editorSuggestWidget.selectedBackground": "#1b2b4d",
     "editorError.foreground": "#ff6b81",
     "editorWarning.foreground": "#ffc860",
+    // Monaco draws a #FFD700 bar at the right edge for every warning and a bright red one
+    // for every error. Both read as stray pixels on this surface, and the theme's own
+    // warning and error colours are already softer. Only the keys Monaco registers are
+    // used here — anything else is silently ignored.
+    "editorOverviewRuler.border": "#00000000",
+    "editorOverviewRuler.background": "#00000000",
+    "editorOverviewRuler.warningForeground": "#a8863f",
+    "editorOverviewRuler.errorForeground": "#b4455a",
+    "editorOverviewRuler.infoForeground": "#3f5876",
+    "editorOverviewRuler.rangeHighlightForeground": "#2b3d5c",
+    "editorOverviewRuler.findMatchForeground": "#456485",
+    "editorOverviewRuler.selectionHighlightForeground": "#2b3d5c",
     "scrollbarSlider.background": "#1e2b4266",
     "scrollbarSlider.hoverBackground": "#2b3d5c99",
     "scrollbarSlider.activeBackground": "#2b3d5ccc",

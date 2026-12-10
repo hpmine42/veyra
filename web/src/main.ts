@@ -20,6 +20,7 @@ import {
 import { recordVideo, supportedFormat, downloadBlob } from "./video.ts";
 import type { VeyraIR } from "../../packages/core/src/types.ts";
 import { IDE_DEFAULTS, VEYRA_LANGUAGE_ID, veyraTokensProvider, veyraLanguageConfig } from "./language.ts";
+import { asVeyraName, freeName } from "./files.ts";
 
 // Monaco needs a worker for basic editor services (word-based completions, links).
 // Monaco runs its language services in a worker. The playground only needs the
@@ -277,44 +278,55 @@ els.openFiles.addEventListener("click", () => {
   const input = document.createElement("input");
   input.type = "file";
   input.multiple = true;
-  input.accept = ".vy,text/plain";
+  input.accept = ".vy,.txt,.text,text/plain,text/markdown";
   input.onchange = async () => {
     await importFiles(Array.from(input.files ?? []));
   };
   input.click();
 });
 
-async function importFiles(selected: File[]) {
-  const vy = selected.filter((f) => f.name.endsWith(".vy"));
-  if (!vy.length) return toast("Those files are not .vy");
 
-  // A single dropped file replaces the editor contents: that is what "open a file"
-  // means. Several files become a project, with the first one active.
-  if (vy.length === 1 && files.size === 1) {
-    const text = await vy[0].text();
+async function importFiles(selected: File[]) {
+  const accepted: Array<{ name: string; file: File }> = [];
+  const rejected: string[] = [];
+
+  for (const file of selected) {
+    const name = asVeyraName(file.name);
+    if (name) accepted.push({ name, file });
+    else rejected.push(file.name);
+  }
+
+  if (!accepted.length) {
+    return toast(rejected.length === 1 ? `Cannot read ${rejected[0]}` : "Those files are not .vy or .txt");
+  }
+
+  // A single file replaces the editor contents when there is nothing else to lose: that
+  // is what "open a file" means. Several files become a project.
+  if (accepted.length === 1 && files.size === 1) {
+    const text = await accepted[0].file.text();
     files.get(MAIN_FILE)!.setValue(text);
-    toast(`Opened ${vy[0].name}`);
+    toast(`Opened ${accepted[0].name}`);
     compileNow();
     return;
   }
 
-  let added = 0;
-  for (const file of vy) {
-    if (files.has(file.name)) {
-      // Keep both: overwriting silently would destroy work the user cannot get back.
-      let i = 2;
-      while (files.has(file.name.replace(/\.vy$/, `.${i}.vy`))) i++;
-      const name = file.name.replace(/\.vy$/, `.${i}.vy`);
-      if (addFile(name, await file.text())) added++;
-    } else if (addFile(file.name, await file.text())) {
-      added++;
-    }
+  const opened: string[] = [];
+  for (const { name, file } of accepted) {
+    const final = freeName(name, (n) => files.has(n));
+    if (addFile(final, await file.text())) opened.push(final);
   }
+
   renderTabs();
-  if (added) {
-    switchTo(fileNames().find((n) => n !== MAIN_FILE) ?? MAIN_FILE);
-    toast(`Added ${added} file${added === 1 ? "" : "s"}`);
+  if (opened.length) {
+    switchTo(opened[opened.length - 1]);
+    const renamed = opened.filter((n) => !accepted.some((a) => a.name === n));
+    toast(
+      opened.length === 1
+        ? `Added ${opened[0]}${renamed.length ? " (name already taken)" : ""}`
+        : `Added ${opened.length} files`,
+    );
   }
+  if (rejected.length) toast(`Skipped ${rejected.length}: not .vy or .txt`);
   compileNow();
 }
 
@@ -325,25 +337,45 @@ let inFlight = 0;
 
 type Diagnostic = WorkerResponse["diagnostics"][number];
 
+/**
+ * The file a diagnostic belongs to, as a project file name.
+ *
+ * The compiler stamps spans with the path it was handed; the worker sees the same names
+ * the tabs use, but a diagnostic can also carry `./lib.vy` or an absolute-ish path. Those
+ * are reduced to the bare name, which is what a model is keyed by.
+ */
+function fileForDiagnostic(d: Diagnostic, activeName: string): string {
+  const raw = d.file;
+  if (!raw || raw === activeName) return activeName;
+  const bare = raw.split("/").pop() ?? raw;
+  return files.has(bare) ? bare : activeName;
+}
+
 /** Map diagnostics to Monaco markers so the editor underlines the problem. */
 function setMarkers(diagnostics: Diagnostic[]) {
-  const model = editor.getModel();
-  if (!model) return;
-  const severityFor = (s: string) =>
-    s === "error" ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning;
+  const byFile = new Map<string, monaco.editor.IMarkerData[]>();
+  for (const name of fileNames()) byFile.set(name, []);
 
-  const markers = diagnostics
-    .filter((d) => d.line !== undefined)
-    .map((d) => ({
-      severity: severityFor(d.severity),
+  for (const d of diagnostics) {
+    const owner = fileForDiagnostic(d, state.activeFile);
+    if (d.line === undefined) continue;
+    byFile.get(owner)?.push({
+      severity: d.severity === "error" ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
       message: d.message + (d.suggestedFix ? `\n\nSuggested fix: ${d.suggestedFix}` : ""),
-      startLineNumber: d.line ?? 1,
+      startLineNumber: d.line,
       startColumn: d.column ?? 1,
-      endLineNumber: d.endLine ?? d.line ?? 1,
-      endColumn: (d.endColumn ?? (d.column ?? 1) + 1) || 1,
+      endLineNumber: d.endLine ?? d.line,
+      endColumn: d.endColumn ?? (d.column ?? 1) + 1,
       source: d.code,
-    }));
-  monaco.editor.setModelMarkers(model, "veyra", markers);
+    });
+  }
+
+  // Every file gets its own marker set: a problem in an imported file belongs on that
+  // file's tab, not underlined on whatever happens to be open.
+  for (const [name, markers] of byFile) {
+    const model = files.get(name);
+    if (model) monaco.editor.setModelMarkers(model, "veyra", markers);
+  }
 }
 
 /** Render the diagnostics panel. */
@@ -363,15 +395,23 @@ function renderProblems(diagnostics: Diagnostic[]) {
   for (const d of diagnostics.slice(0, 50)) {
     const li = document.createElement("li");
     li.className = `problem ${d.severity === "error" ? "error" : "warning"}`;
-    const where = d.line ? `${d.line}:${d.column ?? 1}` : "";
+    // With several files, "5:3" alone is ambiguous: name the file when the fault is not
+    // in the one on screen.
+    const owner = fileForDiagnostic(d, state.activeFile);
+    const where = d.line
+      ? `${owner === state.activeFile ? "" : owner + " "}${d.line}:${d.column ?? 1}`
+      : "";
     li.innerHTML = `
       <span class="sev">${d.severity === "error" ? "error" : "warning"}</span>
-      <span class="code">${escapeHtml(d.code)}${where ? " " + where : ""}</span>
+      <span class="code">${escapeHtml(d.code)}${where ? " " + escapeHtml(where) : ""}</span>
       <span class="msg">${escapeHtml(d.message)}${
         d.suggestedFix ? `<small>Fix: ${escapeHtml(d.suggestedFix)}</small>` : ""
       }</span>`;
     li.addEventListener("click", () => {
       if (!d.line) return;
+      // Open the file the error is in before moving the caret, otherwise the editor
+      // scrolls to a line number that means something else in the visible file.
+      if (owner !== state.activeFile) switchTo(owner);
       editor.revealLineInCenter(d.line);
       editor.setPosition({ lineNumber: d.line, column: d.column ?? 1 });
       editor.focus();
@@ -387,6 +427,9 @@ function escapeHtml(s: string): string {
 function setStatus(kind: "ok" | "err" | "busy" | "idle", text: string) {
   els.status.textContent = text;
   els.status.className = `status ${kind === "idle" ? "" : kind}`.trim();
+  // An empty status should take no room at all; the bar is centred by flex, so a hidden
+  // element still leaves the wordmark where it belongs.
+  els.status.hidden = text === "";
 }
 
 worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
@@ -428,11 +471,11 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
   els.scrub.max = String(state.total - 1);
   els.scrub.value = String(state.frame);
 
+  // The compile time already sits in the diagnostics strip with the resolution and frame
+  // rate. Repeating it beside the wordmark made the top-left corner look like it had a
+  // stray label in it, so a clean compile says nothing and the bar stays quiet.
   const warnings = msg.diagnostics.filter((d) => d.severity !== "error").length;
-  setStatus(
-    "ok",
-    `${msg.elapsedMs.toFixed(0)} ms${warnings ? ` · ${warnings} warning${warnings === 1 ? "" : "s"}` : ""}`,
-  );
+  setStatus("idle", warnings ? `${warnings} warning${warnings === 1 ? "" : "s"}` : "");
 
   syncAssets(ir);
   paint();

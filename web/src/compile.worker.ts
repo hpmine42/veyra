@@ -28,6 +28,8 @@ export interface WorkerResponse {
     code: string;
     severity: string;
     message: string;
+    /** The file the span came from; absent for whole-program problems. */
+    file?: string;
     line?: number;
     column?: number;
     endLine?: number;
@@ -133,6 +135,7 @@ ctx.onmessage = (event: MessageEvent<WorkerRequest>) => {
     code: d.code,
     severity: d.severity,
     message: d.message,
+    file: d.span?.file,
     line: d.span?.startLine,
     column: d.span?.startCol,
     endLine: d.span?.endLine,
