@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tab strip — before and after</title>
+<style>
+  :root {
+    --bg: #0b1120; --bg-panel: #0e1626; --bg-editor: #0b1120; --bg-raised: #141f33;
+    --line: #1e2b42; --line-soft: #172235;
+    --fg: #e6edf8; --fg-muted: #8494ad; --fg-dim: #5d6b82;
+    --accent: #ffb703;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --r-chip: 4px; --r-control: 8px; --r-panel: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 28px; background: #070c16; color: var(--fg);
+         font: 13px/1.5 var(--sans); display: grid; gap: 26px; }
+  h2 { font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase;
+       color: var(--fg-dim); margin: 0 0 8px; }
+  .pane { border: 1px solid var(--line); background: var(--bg); overflow: hidden; }
+
+  .pane-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    height: 34px; padding: 0 12px; border-bottom: 1px solid var(--line-soft);
+    background: var(--bg-panel); font-size: 12px;
+  }
+
+  /* --- before: what the screenshot showed --- */
+  .before .files-head { display: flex; align-items: center; gap: 8px; padding-right: 8px; }
+  .before .tabs { display: flex; align-items: stretch; gap: 1px; flex: 1 1 auto; }
+  .before .tab {
+    display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; height: 30px;
+    border: 0; border-radius: 8px; background: transparent; color: var(--fg-dim);
+    font: 12px var(--mono); cursor: pointer; border-bottom: 2px solid transparent;
+  }
+  .before .tab.active { color: var(--fg); border-bottom-color: var(--accent); }
+
+  /* --- after: the rules now in web/src/styles.css --- */
+  .after .files-head { display: flex; align-items: stretch; gap: 8px; padding: 0 8px 0 0; }
+  .after .tabs { display: flex; align-items: stretch; gap: 0; flex: 1 1 auto; min-width: 0; }
+  .after .tab {
+    display: inline-flex; align-items: center; gap: 7px; padding: 0 11px; height: 100%;
+    min-height: 33px; border: 0; border-radius: 0; background: transparent;
+    color: var(--fg-muted); font: 12px var(--mono); cursor: pointer;
+    border-bottom: 1px solid transparent;
+  }
+  .after .tab.active { color: var(--fg); background: var(--bg-editor); border-bottom-color: var(--accent); }
+  .after .tab-close { width: 15px; height: 15px; border-radius: var(--r-chip); display: inline-grid;
+                      place-items: center; color: var(--fg-dim); font-size: 13px; }
+
+  .files-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+  .icon.small { width: 26px; height: 26px; border-radius: var(--r-control); border: 1px solid transparent;
+                background: transparent; color: var(--fg-muted); display: inline-grid; place-items: center; }
+  .icon.small svg { width: 14px; height: 14px; }
+  .open-files { display: inline-flex; align-items: center; gap: 6px; height: 26px;
+                padding: 0 8px 0 6px; background: transparent; border: 1px solid transparent;
+                border-radius: var(--r-control); color: var(--fg-muted); font: 12px var(--sans); }
+  .open-files svg { width: 14px; height: 14px; }
+  .cursor { color: var(--fg-muted); font-family: var(--mono); font-size: 12px; }
+
+  .body { height: 92px; background: var(--bg-editor); padding: 10px 0 0 14px;
+          color: #33415c; font: 12px/1.7 var(--mono); }
+  .note { color: var(--fg-muted); font-size: 12px; margin: 8px 0 0; }
+  .note b { color: var(--accent); font-weight: 500; }
+</style>
+</head>
+<body>
+
+<div>
+  <h2>Before — rounded pills, floating in the header</h2>
+  <div class="pane before">
+    <div class="pane-head files-head">
+      <div class="tabs"><button class="tab active">playground.vy</button></div>
+      <div class="files-actions">
+        <button class="icon small">+</button>
+        <button class="icon small">▢</button>
+        <span class="cursor">1:1</span>
+      </div>
+    </div>
+    <div class="body">1 </div>
+  </div>
+  <p class="note">The global <b>button&nbsp;{ border-radius: 8px }</b> applied to every tab, and each one was pinned at 30px inside a 34px head — so it read as a chip sitting in a box, not as a tab.</p>
+</div>
+
+<div>
+  <h2>After — square, full height, flush left</h2>
+  <div class="pane after">
+    <div class="pane-head files-head">
+      <div class="tabs"><button class="tab active">playground.vy</button></div>
+      <div class="files-actions">
+        <button class="icon small">+</button>
+        <button class="open-files">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 8.5V18a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 18V9.8a1.5 1.5 0 0 0-1.5-1.5h-6L11 6.2A1.4 1.4 0 0 0 9.9 5.6H5.5A1.5 1.5 0 0 0 4 7.1z"/></svg>
+          Open
+        </button>
+        <span class="cursor">1:1</span>
+      </div>
+    </div>
+    <div class="body">1 </div>
+  </div>
+  <p class="note">Tabs start at the pane edge, fill the head, and carry a 1px accent rule. The folder icon became <b>Open</b>, because the icon alone never said that <b>.txt</b> files are welcome.</p>
+</div>
+
+<div>
+  <h2>Two files open</h2>
+  <div class="pane after">
+    <div class="pane-head files-head">
+      <div class="tabs">
+        <button class="tab active">playground.vy</button>
+        <button class="tab">lib.vy <span class="tab-close">×</span></button>
+        <button class="tab">card.vy <span class="tab-close">×</span></button>
+      </div>
+      <div class="files-actions">
+        <button class="icon small">+</button>
+        <button class="open-files">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 8.5V18a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 18V9.8a1.5 1.5 0 0 0-1.5-1.5h-6L11 6.2A1.4 1.4 0 0 0 9.9 5.6H5.5A1.5 1.5 0 0 0 4 7.1z"/>
+          </svg>Open
+        </button>
+        <span class="cursor">1:1</span>
+      </div>
+    </div>
+    <div class="body">1 import { Card } from "./lib.vy"</div>
+  </div>
+  <p class="note">Only extra files carry a close button; the entry file always exists.</p>
+</div>
+
+</body>
+</html>
