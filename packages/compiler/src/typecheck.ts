@@ -21,6 +21,14 @@ const UNIT_TYPES = new Set(["Duration", "Rate", "Angle", "Resolution", "ByteRate
 export interface ModuleInfo {
   names: Set<string>;
   funcs: Map<string, FuncDef>;
+  /**
+   * The module's own AST. Present so imported files can be type-checked too — without
+   * it, a typo inside a library file was invisible: the program compiled and then
+   * rendered whatever the broken composition produced.
+   */
+  program?: Program;
+  /** The path the module was loaded under, for diagnostics. */
+  file?: string;
 }
 
 export type ModuleLoader = (importPath: string, fromFile: string) => ModuleInfo | null;
@@ -40,6 +48,9 @@ export class Checker {
   private warn(code: string, message: string, span?: SrcSpan) {
     this.diags.push({ code, severity: "warning", message, span, notes: [] });
   }
+
+  /** Modules already visited, so two files importing each other terminate. */
+  private seenModules = new Set<string>();
 
   check(prog: Program, file: string): Diagnostic[] {
     // 1) seed globals: stdlib type names, simple-name funcs, builtins
@@ -103,6 +114,7 @@ export class Checker {
       const info = this.loader(d.from, file);
       if (info) {
         for (const n of info.names) { into.add(n); this.userFuncs.set(n, info.funcs.get(n) ?? { params: [], ret: "unknown" }); }
+        this.checkImported(info);
       } else {
         // An error, not a warning: a missing module means the composition the program
         // calls either does not exist or is not what the author wrote. Letting it
@@ -115,6 +127,24 @@ export class Checker {
       }
     }
     // namespace imports (import veyra.core) rely on STDLIB qualified funcs; no extra symbols needed.
+  }
+
+  /**
+   * Type-check a module that was imported.
+   *
+   * The checker used to stop at the entry file, so a field typo inside `lib.vy` produced
+   * no diagnostic at all: the program compiled and then rendered something wrong. A
+   * fresh Checker per module keeps one file's globals out of another's, and the seen set
+   * stops mutually importing files from recursing forever.
+   */
+  private checkImported(info: ModuleInfo) {
+    if (!info.program) return;
+    const name = info.file ?? "(imported)";
+    if (this.seenModules.has(name)) return;
+    this.seenModules.add(name);
+    const nested = new Checker(this.loader);
+    nested.seenModules = this.seenModules;
+    this.diags.push(...nested.check(info.program, name));
   }
 
   // ---------- type annotations ----------
