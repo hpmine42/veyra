@@ -291,10 +291,30 @@ Two rules decide whether a 3D scene looks right:
 - **Make the floor big.** The camera usually sits 6–8 units away, so a 12-unit
   plane has its far edge behind the camera and the ground disappears. Use 30–40.
 
+A scene with a static camera is a still image. To make it move, assign keyframes to
+the camera **after** building it:
+
+```veyra
+let cam = Camera { position: Vec3(9, 3.5, 9), lookAt: Vec3(0, 0, 0), fov: 50.0 }
+cam.position = keyframes {
+  at 0 s: Vec3(9, 3.5, 9)
+  at 2.5 s: Vec3(-9, 3.5, 9)
+  at 5 s: Vec3(9, 3.5, 9)
+  easing: Easing.InOutSine
+}
+```
+
+An orbit reads best with a second object: a single centred sphere looks almost
+identical from every angle, so the motion is invisible. Put something off-centre —
+a smaller sphere, a box — and the rotation becomes obvious.
+
+The frame itself is transparent. Add a `SolidLayer` on its own track first if the
+sky should not be black.
+
 The renderer projects each mesh as a lit outline — a sphere is a shaded disc, a
-plane is a textured quad — not a mesh rasteriser with shadows. Depth order is
-resolved, so a floor behind a sphere stays behind it. Keep 3D to a sphere, a
-ground plane and a camera; a whole model is out of scope.
+box a square, a plane a quad — not a mesh rasteriser with shadows. Depth order is
+resolved, and the floor always draws first, so objects standing on it are never
+painted over. Keep 3D to a few primitives; a whole model is out of scope.
 
 ---
 

@@ -8,7 +8,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { compile } from "../packages/compiler/src/index.ts";
+import { compile, makeNullLoader } from "../packages/compiler/src/index.ts";
 import { makeLoader } from "../packages/compiler/src/node-io.ts";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import {
@@ -421,6 +421,42 @@ export const renderTests: RenderTest[] = [
       assert(coverage(height - 5) > 0.99, `ground should reach the bottom edge, coverage ${coverage(height - 5)}`);
       assert(coverage(Math.floor(height * 0.85)) > 0.99, `ground should cover the lower third, coverage ${coverage(Math.floor(height * 0.85))}`);
       assert(coverage(10) < 0.5, `the top of the frame should be sky, coverage ${coverage(10)}`);
+    },
+  },
+  {
+    name: "render: an object in front of the floor is not covered by it",
+    run() {
+      // Sorting was by the mesh's centre depth. A large floor's centre can be farther
+      // than a small object standing on it, so the floor painted over that object.
+      // The floor is now always drawn first.
+      const src = `import veyra.core
+import veyra.video
+import veyra.timeline
+import veyra.three
+project "Floor" { resolution: 320 x 180; frameRate: 30 fps; main: Main() }
+composition Main() {
+  let tl = Timeline { frameRate: 30 fps, duration: 1 s }
+  let t = tl.addTrack(kind: TrackKind.Video, name: "s")
+  t.add(Scene3DLayer { scene: Scene3D {
+    camera: Camera { position: Vec3(9, 3.5, 9), lookAt: Vec3(0, 0, 0), fov: 50.0 },
+    meshes: [
+      Mesh { geometry: Geometry.box(1.2, 1.2, 1.2), material: Material { color: Color.fromHex("#30ff30") },
+             transform: Transform { position: Vec3(5.2, -1.0, 4.4) } },
+      Mesh { geometry: Geometry.plane(60, 60), material: Material { color: Color.fromHex("#404040") },
+             transform: Transform { position: Vec3(0, -1.6, 0), rotation3: Vec3(Angle.deg(-90), 0, 0) } }
+    ],
+    lights: [Light.ambient(color: Color.solid(0.8, 0.8, 0.8), intensity: 1.0)]
+  }, start: 0 s, duration: 1 s })
+  return tl
+}`;
+      const res = compile(src, "floor.vy", makeNullLoader());
+      if (!res.ir) throw new Error(`compile failed: ${JSON.stringify(res.diagnostics?.slice(0, 2))}`);
+      const { data } = render(res.ir, 0);
+      let green = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 1] > data[i] + 40 && data[i + 1] > 100) green++;
+      }
+      assert(green > 300, `the green box should be visible above the floor, found ${green} pixels`);
     },
   },
   {

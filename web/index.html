@@ -77,7 +77,11 @@
 
         <div class="transport">
           <button id="play" class="icon" type="button" aria-label="Play">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
+            <svg id="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
+            <svg id="pause-icon" viewBox="0 0 24 24" aria-hidden="true" hidden>
+              <rect x="7" y="5.5" width="3.6" height="13" rx="1" fill="currentColor"/>
+              <rect x="13.4" y="5.5" width="3.6" height="13" rx="1" fill="currentColor"/>
+            </svg>
           </button>
           <button id="prev" class="icon" type="button" aria-label="Previous frame">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5.5v13L6 12z" fill="currentColor"/></svg>

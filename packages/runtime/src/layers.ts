@@ -339,8 +339,12 @@ function drawScene3D(ctx: Ctx, src: Record<string, any>, width: number, height: 
   }
 
   // A 3D scene has no layer order: depth decides what covers what, so meshes are
-  // sorted back to front and drawn in one pass. Before this, a floor listed second
-  // painted over a sphere listed first.
+  // sorted back to front and drawn in one pass.
+  //
+  // The ground is special-cased to draw first regardless of its centre depth. A large
+  // floor extends behind almost everything, so its *centre* can be farther than an
+  // object standing on it — and then the floor would paint over that object. A floor
+  // is background: it never occludes.
   const items = (scene.meshes ?? [])
     .map((mesh: any) => ({ mesh, model: meshModel(mesh) }))
     .map((entry: any) => {
@@ -348,7 +352,12 @@ function drawScene3D(ctx: Ctx, src: Record<string, any>, width: number, height: 
       return view ? { ...entry, depth: view.z } : null;
     })
     .filter(Boolean)
-    .sort((a: any, b: any) => b.depth - a.depth);
+    .sort((a: any, b: any) => {
+      const aGround = a.model.kind === "plane" ? 0 : 1;
+      const bGround = b.model.kind === "plane" ? 0 : 1;
+      if (aGround !== bGround) return aGround - bGround;
+      return b.depth - a.depth;
+    });
 
   for (const { mesh, model, depth } of items as any[]) {
     const base = toRGBA(mesh.material?.color, { r: 0.7, g: 0.7, b: 0.75, a: 1 });

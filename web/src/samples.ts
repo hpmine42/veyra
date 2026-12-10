@@ -225,30 +225,56 @@ project "Scene" {
 
 composition Main() {
   let tl = Timeline { frameRate: 30 fps, duration: 5 s }
+  // A background track added first: the frame is otherwise transparent, and an empty
+  // sky reads as a broken render rather than as a night scene.
+  let bg = tl.addTrack(kind: TrackKind.Video, name: "background")
+  bg.add(SolidLayer { color: Color.fromHex("#0d1522"), start: 0 s, duration: 5 s })
   let t = tl.addTrack(kind: TrackKind.Video, name: "scene")
 
+  let cam = Camera {
+    position: Vec3(9, 3.5, 9),
+    lookAt: Vec3(0, 0, 0),
+    fov: 50.0
+  }
+  // Keyframes are assigned after construction and use timeline time. Without this the
+  // scene is a still image, which is not what "3D scene" should look like on open.
+  cam.position = keyframes {
+    at 0 s: Vec3(9, 3.5, 9)
+    at 2.5 s: Vec3(-9, 3.5, 9)
+    at 5 s: Vec3(9, 3.5, 9)
+    easing: Easing.InOutSine
+  }
+
   let scene = Scene3D {
-    camera: Camera {
-      position: Vec3(6, 2, 6),
-      lookAt: Vec3(0, 0, 0),
-      fov: 50.0
-    },
+    camera: cam,
     meshes: [
-      Mesh { geometry: Geometry.sphere(1.5), material: Material { color: Color.fromHex("#3d5a80") } },
+      Mesh { geometry: Geometry.sphere(1.6), material: Material { color: Color.fromHex("#4d8fd6") } },
+      // A second, smaller sphere further back: with one object an orbit is hard to
+      // read, because a centred sphere looks nearly the same from every angle.
+      Mesh {
+        geometry: Geometry.sphere(0.8),
+        material: Material { color: Color.fromHex("#e0a500") },
+        transform: Transform { position: Vec3(-3.4, -1.3, 2.6) }
+      },
+      Mesh {
+        geometry: Geometry.box(1.2, 1.2, 1.2),
+        material: Material { color: Color.fromHex("#2f6f4f") },
+        transform: Transform { position: Vec3(5.2, -1.0, 4.4) }
+      },
       Mesh {
         // 40 units wide, so the ground still fills the frame when the camera is close;
         // a 12-unit floor left the horizon cutting through the middle of the sphere.
         geometry: Geometry.plane(40, 40),
-        material: Material { color: Color.fromHex("#1b263b") },
+        material: Material { color: Color.fromHex("#243044") },
         transform: Transform {
-          position: Vec3(0, -1.5, 0),
+          position: Vec3(0, -1.6, 0),
           rotation3: Vec3(Angle.deg(-90), 0, 0)
         }
       }
     ],
     lights: [
-      Light.ambient(color: Color.solid(0.22, 0.24, 0.3), intensity: 0.6),
-      Light.directional(color: Color.solid(1, 1, 1), intensity: 1.2, dir: Vec3(-1, -1, -1))
+      Light.ambient(color: Color.solid(0.5, 0.55, 0.65), intensity: 0.85),
+      Light.directional(color: Color.solid(1, 1, 0.95), intensity: 1.4, dir: Vec3(-0.6, -1, -0.5))
     ]
   }
 

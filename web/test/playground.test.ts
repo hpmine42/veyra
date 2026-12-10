@@ -207,6 +207,30 @@ composition Main() {
     console.log(`        ${hiddenIds.join(", ")} are hidden by one rule`);
   });
 
+  await check("the transport button swaps to a pause icon while playing", async () => {
+    // Regression test for a real report: the button kept its play triangle and only
+    // tinted itself, which reads as a highlighted play button, not a pause control.
+    const { readFileSync } = await import("node:fs");
+    const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+
+    const playIcon = /id="play-icon"/.test(html);
+    const pauseIcon = /id="pause-icon"/.test(html);
+    if (!playIcon || !pauseIcon) throw new Error("both a play and a pause icon must exist in the markup");
+
+    // The pause icon is two bars; the play icon is a triangle.
+    const pauseBlock = html.match(/id="pause-icon"[\s\S]*?<\/svg>/)?.[0] ?? "";
+    if (!/rect/.test(pauseBlock)) throw new Error("pause icon should be drawn as two bars");
+    if (/path/.test(pauseBlock) && !/rect/.test(pauseBlock)) throw new Error("pause icon looks like a triangle");
+
+    // One function owns the swap, and it toggles both icons.
+    if (!/function syncPlayButton/.test(main)) throw new Error("expected a single syncPlayButton()");
+    if (!/playIcon\.hidden\s*=\s*playing/.test(main)) throw new Error("play icon must hide while playing");
+    if (!/pauseIcon\.hidden\s*=\s*!playing/.test(main)) throw new Error("pause icon must show while playing");
+    if (!/aria-label.*Pause/s.test(main)) throw new Error("aria-label must switch to Pause");
+    console.log("        play/pause icons swap through one function");
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   console.log("\nNot covered here (needs a real browser): Monaco rendering, worker boot, layout.");
   if (fail) process.exit(1);
